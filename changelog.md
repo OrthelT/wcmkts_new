@@ -1,6 +1,13 @@
 
 # WinterCo Markets Change Log 
 
+## 0.7.8
+- pricer: new Target and % of Target columns in the multibuy items table and the EFT fit availability table. Target is the largest (qty per fit × fit target) across the active hub's doctrine fits; % of Target shows local stock as a percent of it. A "Show Doctrine Targets" checkbox (on by default) shows or hides both columns.
+- pricer: filter pills for "Below target" and "Above 120% of Jita price" (multibuy only). Selected filters combine. The Jita threshold is set by `[pricer] above_jita_pct` in settings.toml (default 120).
+- pricer: the CSV download includes Target and % of Target.
+- pricer: a failed local stock or target lookup now shows blank values or a warning instead of zero.
+- pricer: switching market hubs clears the previous hub's pricer results.
+
 ## 0.7.7
 - build costs: each item is priced only at structures with the engineering service module that can build it. Supercapitals need a Supercapital Shipyard; capitals need a Capital or Supercapital Shipyard; everything else needs a Manufacturing Plant. This replaces the single hard-coded supercapital structure, so all three Supercapital Shipyards now appear.
 - build costs: new "Show closed structures" checkbox (off by default) adds structures that are not open to the public.
