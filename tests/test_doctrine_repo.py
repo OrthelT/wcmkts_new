@@ -1,6 +1,8 @@
 """Tests for DoctrineRepository type_id-based module and ship stock queries."""
 
 from unittest.mock import MagicMock, patch
+
+import pytest
 import pandas as pd
 from domain import ModuleStock, ShipStock
 from repositories.doctrine_repo import DOCTRINE_FITS_COLUMNS
@@ -400,11 +402,55 @@ class TestGetTargetQuantitiesWithCache:
         # The aggregation query must NOT run when there are no valid fits.
         assert reader.read_df.call_count == 1
 
-    def test_returns_empty_schema_on_exception(self):
+    def test_raises_on_failed_read(self):
+        # Raising keeps a failed read out of the cache and lets callers tell
+        # it apart from a market with no targets.
         reader = MagicMock()
         reader.read_df.side_effect = Exception("db down")
 
-        result = self._call(reader, market_key="primary", override=None, db_alias="test_e")
+        with pytest.raises(Exception, match="db down"):
+            self._call(reader, market_key="primary", override=None, db_alias="test_e")
+
+
+class TestRepositoryTargetQuantities:
+    """DoctrineRepository wrappers around get_target_quantities_with_cache."""
+
+    @staticmethod
+    def _repo():
+        from repositories.doctrine_repo import DoctrineRepository
+
+        db = MagicMock()
+        db.alias = "test_alias"
+        return DoctrineRepository(db)
+
+    def test_or_none_returns_frame_on_success(self):
+        frame = pd.DataFrame([{"type_id": 100, "target_qty": 50}])
+        with patch(
+            "repositories.doctrine_repo.get_target_quantities_with_cache", return_value=frame
+        ), patch("state.market_state.get_active_market_key", return_value="primary"):
+            result = self._repo().get_target_quantities_or_none()
+
+        assert result["target_qty"].tolist() == [50]
+
+    def test_or_none_returns_none_when_read_fails(self):
+        with patch(
+            "repositories.doctrine_repo.get_target_quantities_with_cache",
+            side_effect=Exception("db down"),
+        ), patch("state.market_state.get_active_market_key", return_value="primary"):
+            assert self._repo().get_target_quantities_or_none() is None
+
+    def test_or_none_returns_none_when_market_key_lookup_fails(self):
+        with patch(
+            "state.market_state.get_active_market_key", side_effect=RuntimeError("no session")
+        ):
+            assert self._repo().get_target_quantities_or_none() is None
+
+    def test_get_target_quantities_returns_empty_schema_when_read_fails(self):
+        with patch(
+            "repositories.doctrine_repo.get_target_quantities_with_cache",
+            side_effect=Exception("db down"),
+        ), patch("state.market_state.get_active_market_key", return_value="primary"):
+            result = self._repo().get_target_quantities()
 
         assert result.empty
         assert list(result.columns) == ["type_id", "target_qty"]

@@ -65,6 +65,10 @@ def set_active_market(key: str) -> None:
     for ss_key in ("local_update_status",):
         st.session_state.pop(ss_key, None)
 
+    # The stored Pricer result holds the old market's prices, stock and
+    # targets. The Pricer page would show it under the new market's name.
+    st.session_state.pop("pricer_result", None)
+
 
 # ── Service keys that are market-specific ────────────────────────────
 

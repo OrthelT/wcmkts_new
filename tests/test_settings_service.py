@@ -142,3 +142,15 @@ def test_no_capital_structure_ids_reads_build_costs_section(monkeypatch):
         raising=False,
     )
     assert settings_service.SettingsService().no_capital_structure_ids == frozenset({1046452498926})
+
+
+def test_pricer_above_jita_pct_defaults_to_120_without_section(monkeypatch):
+    monkeypatch.setattr(settings_service, "_cached_settings", {}, raising=False)
+    assert settings_service.SettingsService().pricer_above_jita_pct == 120
+
+
+def test_pricer_above_jita_pct_reads_pricer_section(monkeypatch):
+    monkeypatch.setattr(
+        settings_service, "_cached_settings", {"pricer": {"above_jita_pct": 150}}, raising=False
+    )
+    assert settings_service.SettingsService().pricer_above_jita_pct == 150

@@ -65,7 +65,8 @@ class MarketOrdersRepository:
             type_ids: List of EVE type IDs to query
 
         Returns:
-            Dictionary mapping type_id to LocalPriceData
+            Dictionary mapping type_id to LocalPriceData. An item with no
+            orders gets a zero-volume entry. A failed read returns no entries.
         """
         if not type_ids:
             return {}
@@ -115,8 +116,9 @@ class MarketOrdersRepository:
 
         except Exception as e:
             self._logger.error(f"Error fetching local prices: {e}")
-            # Return empty LocalPriceData for all requested IDs
-            return {tid: LocalPriceData(type_id=tid) for tid in type_ids}
+            # No entries: a caller can tell a failed read (id absent) from an
+            # item with no orders (zero-volume entry).
+            return {}
 
     def get_local_price(self, type_id: int) -> LocalPriceData:
         """
