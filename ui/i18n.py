@@ -532,6 +532,7 @@ TRANSLATIONS: Final[dict[str, dict[str, str]]] = {
         "pricer.filter.below_target": "Below target",
         "pricer.filter.above_jita": "Above {pct}% of Jita price",
         "pricer.filter.no_matches": "No items match the selected filters.",
+        "pricer.targets_unavailable": "Doctrine targets could not be loaded. The target columns and the Below target filter are hidden.",
         "pricer.issues": "Issues",
         "pricer.unpriced_items": "⚠️ {count} items could not be priced",
         # Janice-style appraisal card layout
@@ -1229,6 +1230,7 @@ TRANSLATIONS: Final[dict[str, dict[str, str]]] = {
         "pricer.filter.below_target": "低于目标",
         "pricer.filter.above_jita": "高于吉他价的 {pct}%",
         "pricer.filter.no_matches": "没有符合所选筛选条件的物品。",
+        "pricer.targets_unavailable": "无法加载建制目标。目标列和“低于目标”筛选已隐藏。",
         "pricer.issues": "问题",
         "pricer.unpriced_items": "⚠️ 有 {count} 个物品无法定价",
         # Janice-style appraisal card layout
@@ -1792,6 +1794,7 @@ TRANSLATIONS: Final[dict[str, dict[str, str]]] = {
         "pricer.filter.below_target": "Unter Ziel",
         "pricer.filter.above_jita": "Über {pct}% des Jita-Preises",
         "pricer.filter.no_matches": "Keine Items entsprechen den gewählten Filtern.",
+        "pricer.targets_unavailable": "Doktrin-Ziele konnten nicht geladen werden. Die Ziel-Spalten und der Filter „Unter Ziel“ sind ausgeblendet.",
         "pricer.issues": "Probleme",
         "pricer.unpriced_items": "⚠️ {count} Items konnten nicht bewertet werden",
         # Janice-style appraisal card layout
@@ -2389,6 +2392,7 @@ TRANSLATIONS: Final[dict[str, dict[str, str]]] = {
         "pricer.filter.below_target": "Sous l'objectif",
         "pricer.filter.above_jita": "Au-dessus de {pct} % du prix Jita",
         "pricer.filter.no_matches": "Aucun objet ne correspond aux filtres sélectionnés.",
+        "pricer.targets_unavailable": "Impossible de charger les objectifs de doctrine. Les colonnes d'objectif et le filtre « Sous l'objectif » sont masqués.",
         "pricer.issues": "Problèmes",
         "pricer.unpriced_items": "⚠️ {count} objets n'ont pas pu être estimés",
         # Janice-style appraisal card layout
@@ -2986,6 +2990,7 @@ TRANSLATIONS: Final[dict[str, dict[str, str]]] = {
         "pricer.filter.below_target": "Ниже цели",
         "pricer.filter.above_jita": "Выше {pct}% цены Jita",
         "pricer.filter.no_matches": "Нет предметов, соответствующих выбранным фильтрам.",
+        "pricer.targets_unavailable": "Не удалось загрузить цели доктрин. Столбцы целей и фильтр «Ниже цели» скрыты.",
         "pricer.issues": "Проблемы",
         "pricer.unpriced_items": "⚠️ {count} предметов не удалось оценить",
         # Janice-style appraisal card layout
@@ -3506,6 +3511,7 @@ TRANSLATIONS: Final[dict[str, dict[str, str]]] = {
         "pricer.filter.below_target": "Por debajo del objetivo",
         "pricer.filter.above_jita": "Por encima del {pct}% del precio de Jita",
         "pricer.filter.no_matches": "Ningún objeto coincide con los filtros seleccionados.",
+        "pricer.targets_unavailable": "No se pudieron cargar los objetivos de doctrina. Las columnas de objetivo y el filtro «Por debajo del objetivo» están ocultos.",
         "pricer.issues": "Incidencias",
         "pricer.unpriced_items": "⚠️ No se pudieron tasar {count} objetos",
         # Janice-style appraisal card layout
@@ -3850,6 +3856,7 @@ TRANSLATIONS: Final[dict[str, dict[str, str]]] = {
         "pricer.filter.below_target": "目標未満",
         "pricer.filter.above_jita": "Jita 価格の {pct}% 超",
         "pricer.filter.no_matches": "選択したフィルターに一致するアイテムはありません。",
+        "pricer.targets_unavailable": "ドクトリン目標を読み込めませんでした。目標の列と「目標未満」フィルターは非表示です。",
         "pricer.issues": "問題",
         "pricer.unpriced_items": "⚠️ {count} 件のアイテムを価格評価できませんでした",
         # Janice-style appraisal card layout
@@ -4060,6 +4067,7 @@ TRANSLATIONS: Final[dict[str, dict[str, str]]] = {
         "pricer.filter.below_target": "목표 미만",
         "pricer.filter.above_jita": "Jita 가격의 {pct}% 초과",
         "pricer.filter.no_matches": "선택한 필터와 일치하는 아이템이 없습니다.",
+        "pricer.targets_unavailable": "독트린 목표를 불러오지 못했습니다. 목표 열과 '목표 미만' 필터가 숨겨집니다.",
         "pricer.issues": "문제",
         "pricer.unpriced_items": "⚠️ {count}개 아이템을 평가할 수 없습니다",
         # Janice-style appraisal card layout

@@ -209,7 +209,7 @@ def _build_service(doctrine_repo) -> PricerService:
 
 def test_price_input_attaches_target_qty_to_doctrine_items_only():
     doctrine_repo = Mock()
-    doctrine_repo.get_target_quantities.return_value = pd.DataFrame(
+    doctrine_repo.get_target_quantities_or_none.return_value = pd.DataFrame(
         [{"type_id": 34, "target_qty": 1200}]
     )
     service = _build_service(doctrine_repo)
@@ -228,12 +228,85 @@ def test_price_input_without_doctrine_repo_leaves_targets_empty():
     result = service.price_input("Tritanium\t10")
 
     assert result.items[0].target_qty is None
+    assert result.targets_unavailable is True
+
+
+def test_price_input_flags_targets_unavailable_when_lookup_fails():
+    # A failed lookup must not look like "no item has a target".
+    doctrine_repo = Mock()
+    doctrine_repo.get_target_quantities_or_none.return_value = None
+    service = _build_service(doctrine_repo)
+
+    result = service.price_input("Tritanium\t10")
+
+    assert result.targets_unavailable is True
+    assert result.items[0].target_qty is None
+
+
+def test_price_input_targets_available_when_lookup_succeeds():
+    doctrine_repo = Mock()
+    doctrine_repo.get_target_quantities_or_none.return_value = pd.DataFrame(
+        columns=["type_id", "target_qty"]
+    )
+    service = _build_service(doctrine_repo)
+
+    result = service.price_input("Tritanium\t10")
+
+    assert result.targets_unavailable is False
+
+
+def test_price_input_marks_stock_unknown_when_local_read_fails():
+    # get_local_prices() returns no entries when its query fails. The item then
+    # has unknown stock, not zero stock, so it must not show 0% of target.
+    doctrine_repo = Mock()
+    doctrine_repo.get_target_quantities_or_none.return_value = pd.DataFrame(
+        [{"type_id": 34, "target_qty": 1200}]
+    )
+    service = _build_service(doctrine_repo)
+    service._market_repo.get_local_prices.return_value = {}
+
+    result = service.price_input("Tritanium\t10")
+
+    item = result.items[0]
+    assert item.target_qty == 1200
+    assert item.has_local_data is False
+    assert item.pct_of_target is None
+
+
+def test_get_local_prices_returns_no_entries_when_the_query_fails():
+    from repositories.market_orders_repo import MarketOrdersRepository
+
+    db = Mock()
+    db.engine.connect.side_effect = Exception("database disk image is malformed")
+    repo = MarketOrdersRepository(db)
+
+    assert repo.get_local_prices([34, 35]) == {}
+
+
+def test_get_local_prices_returns_zero_volume_entry_for_item_without_orders():
+    from repositories.market_orders_repo import MarketOrdersRepository
+
+    engine = create_engine("sqlite:///:memory:")
+    with engine.begin() as conn:
+        conn.execute(text(
+            "CREATE TABLE marketorders (type_id INTEGER, is_buy_order INTEGER,"
+            " price REAL, volume_remain INTEGER)"
+        ))
+        conn.execute(text("INSERT INTO marketorders VALUES (34, 0, 5.0, 300)"))
+    db = Mock()
+    db.engine = engine
+    repo = MarketOrdersRepository(db)
+
+    prices = repo.get_local_prices([34, 35])
+
+    assert prices[34].total_sell_volume == 300
+    assert prices[35].total_sell_volume == 0
 
 
 def test_price_input_skips_null_target_quantity():
     # ship_targets.ship_target can be NULL, which makes MAX(fit_qty * NULL) NULL.
     doctrine_repo = Mock()
-    doctrine_repo.get_target_quantities.return_value = pd.DataFrame(
+    doctrine_repo.get_target_quantities_or_none.return_value = pd.DataFrame(
         [{"type_id": 34, "target_qty": None}]
     )
     service = _build_service(doctrine_repo)
@@ -363,6 +436,38 @@ def test_above_jita_pill_label_names_the_percent():
 
 
 # =============================================================================
+# Which filter pills are offered
+# =============================================================================
+
+
+def test_filters_offered_follow_the_columns_shown():
+    from pages.pricer import (
+        ABOVE_JITA_FILTER,
+        BELOW_TARGET_FILTER,
+        available_row_filters,
+    )
+
+    assert available_row_filters(show_targets=True, show_jita=True) == [
+        BELOW_TARGET_FILTER,
+        ABOVE_JITA_FILTER,
+    ]
+    assert available_row_filters(show_targets=False, show_jita=True) == [ABOVE_JITA_FILTER]
+    assert available_row_filters(show_targets=True, show_jita=False) == [BELOW_TARGET_FILTER]
+    assert available_row_filters(show_targets=False, show_jita=False) == []
+
+
+def test_targets_are_not_shown_when_the_lookup_failed(monkeypatch):
+    import pages.pricer as pricer
+
+    monkeypatch.setattr(pricer, "ss_get", lambda key, default=None: True)
+    unavailable = PricerResult(items=[_make_item()], targets_unavailable=True)
+    available = PricerResult(items=[_make_item()], targets_unavailable=False)
+
+    assert pricer.targets_shown(unavailable) is False
+    assert pricer.targets_shown(available) is True
+
+
+# =============================================================================
 # i18n
 # =============================================================================
 
@@ -377,6 +482,7 @@ TARGET_KEYS = [
     "pricer.filter.below_target",
     "pricer.filter.above_jita",
     "pricer.filter.no_matches",
+    "pricer.targets_unavailable",
 ]
 
 

@@ -574,18 +574,30 @@ def apply_row_filters(
     return df
 
 
-def _render_row_filters(language_code: str, *, has_jita_prices: bool) -> list[str]:
-    """Render the filter pills and return the selected filter ids.
+def targets_shown(result: PricerResult) -> bool:
+    """True when the target columns and the below-target filter should render.
 
-    A filter is offered only while the columns it reads are shown: the target
-    columns for below-target, the Jita columns for above-Jita. The fit
-    availability table has no Jita columns, so it passes has_jita_prices=False.
+    False when the checkbox is off or the target lookup failed: blank targets
+    would then read as "no doctrine fit uses these items".
     """
+    return bool(ss_get("pricer_show_targets", True)) and not result.targets_unavailable
+
+
+def available_row_filters(*, show_targets: bool, show_jita: bool) -> list[str]:
+    """Filter ids to offer. A filter is offered only while its columns are shown."""
     options = []
-    if ss_get("pricer_show_targets", True):
+    if show_targets:
         options.append(BELOW_TARGET_FILTER)
-    if has_jita_prices and ss_get("pricer_show_jita", True):
+    if show_jita:
         options.append(ABOVE_JITA_FILTER)
+    return options
+
+
+def _render_row_filters(
+    language_code: str, *, show_targets: bool, show_jita: bool
+) -> list[str]:
+    """Render the filter pills and return the selected filter ids."""
+    options = available_row_filters(show_targets=show_targets, show_jita=show_jita)
     if not options:
         return []
     return st.pills(
@@ -618,7 +630,7 @@ def _render_items_table(result: PricerResult, market, sde_repo, language_code: s
 
     show_jita = ss_get("pricer_show_jita", True)
     show_stock = ss_get("pricer_show_stock_metrics", True)
-    show_targets = ss_get("pricer_show_targets", True)
+    show_targets = targets_shown(result)
     highlight_doctrine = ss_get("pricer_highlight_doctrine", True)
 
     static_columns = ["image_url", "type_id", "Item", "Qty"]
@@ -647,7 +659,10 @@ def _render_items_table(result: PricerResult, market, sde_repo, language_code: s
         "</div>",
         unsafe_allow_html=True,
     )
-    df = apply_row_filters(df, _render_row_filters(language_code, has_jita_prices=True))
+    selected_filters = _render_row_filters(
+        language_code, show_targets=show_targets, show_jita=show_jita
+    )
+    df = apply_row_filters(df, selected_filters)
     if df.empty:
         st.info(translate_text(language_code, "pricer.filter.no_matches"))
         return
@@ -785,7 +800,10 @@ def _render_bottleneck_callout(summary: FitAvailabilitySummary, language_code: s
 
 
 def _render_fit_availability_table(
-    summary: FitAvailabilitySummary, market: MarketConfig, language_code: str
+    summary: FitAvailabilitySummary,
+    market: MarketConfig,
+    language_code: str,
+    show_targets: bool,
 ):
     if not summary.items:
         return
@@ -817,13 +835,17 @@ def _render_fit_availability_table(
     df = pd.DataFrame(rows)
     # A column of only None would be object dtype; keep both numeric.
     df[TARGET_COLUMNS] = df[TARGET_COLUMNS].astype("float64")
-    df = apply_row_filters(df, _render_row_filters(language_code, has_jita_prices=False))
+    # This table has no Jita columns, so it never offers the above-Jita filter.
+    selected_filters = _render_row_filters(
+        language_code, show_targets=show_targets, show_jita=False
+    )
+    df = apply_row_filters(df, selected_filters)
     if df.empty:
         st.info(translate_text(language_code, "pricer.filter.no_matches"))
         return
 
     column_order = ["image_url", "type_id", "Item", "Slot", "Per Fit", "In Stock"]
-    if ss_get("pricer_show_targets", True):
+    if show_targets:
         column_order += TARGET_COLUMNS
     column_order += ["Fits", "Local Sell", "Status", "Equivalents"]
 
@@ -873,7 +895,7 @@ def _render_fit_availability_section(
 
     _render_fit_availability_hero(summary, language_code)
     _render_bottleneck_callout(summary, language_code)
-    _render_fit_availability_table(summary, market, language_code)
+    _render_fit_availability_table(summary, market, language_code, targets_shown(result))
 
 
 # =============================================================================
@@ -900,6 +922,8 @@ def _render_results(
                 count=result.failed_jita_count,
             )
         )
+    if result.targets_unavailable and ss_get("pricer_show_targets", True):
+        st.warning(translate_text(language_code, "pricer.targets_unavailable"))
     if result.input_type == InputFormat.EFT:
         _render_fit_appraisal_header(
             result=result, language_code=language_code, sde_repo=sde_repo

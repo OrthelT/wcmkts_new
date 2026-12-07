@@ -317,15 +317,18 @@ class PricerService:
             self._logger.error(f"Error fetching doctrine info: {e}")
             return {tid: {'is_doctrine': False, 'ships': []} for tid in type_ids}
 
-    def get_target_quantities(self) -> dict[int, int]:
+    def get_target_quantities(self) -> Optional[dict[int, int]]:
         """Map type_id -> doctrine target, MAX(qty per fit * fit target).
 
-        Items in no doctrine fit on the active market are absent. Returns an
-        empty map when no doctrine repository is wired in.
+        Items in no doctrine fit on the active market are absent. Returns None
+        when the lookup failed or no doctrine repository is wired in, so a
+        failed lookup does not look like "no item has a target".
         """
         if self._doctrine_repo is None:
-            return {}
-        df = self._doctrine_repo.get_target_quantities()
+            return None
+        df = self._doctrine_repo.get_target_quantities_or_none()
+        if df is None:
+            return None
         df = df.dropna(subset=["type_id", "target_qty"])
         return dict(zip(df["type_id"].astype(int), df["target_qty"].astype(int)))
 
@@ -425,7 +428,7 @@ class PricerService:
                 is_doctrine=doctrine['is_doctrine'],
                 doctrine_ships=tuple(doctrine['ships']),
                 has_local_data=has_local_data,
-                target_qty=target_quantities.get(type_id),
+                target_qty=(target_quantities or {}).get(type_id),
             ))
 
         self._logger.info(
@@ -441,6 +444,7 @@ class PricerService:
             ship_name=ship_name,
             fit_name=fit_name,
             failed_jita_type_ids=tuple(failed_jita_type_ids),
+            targets_unavailable=target_quantities is None,
         )
 
     def _resolve_items(self, raw_items: list[RawParsedItem]) -> list[ParsedItem]:

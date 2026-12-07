@@ -327,6 +327,8 @@ class PricerResult:
         input_type: Detected input format (EFT or multibuy)
         fit_name: For EFT inputs, the fitting name
         ship_name: For EFT inputs, the ship name
+        targets_unavailable: True when the doctrine target lookup failed, so
+            a blank target_qty does not mean "no doctrine fit uses the item"
     """
     items: list[PricedItem] = field(default_factory=list)
     parse_errors: list[str] = field(default_factory=list)
@@ -334,6 +336,7 @@ class PricerResult:
     fit_name: Optional[str] = None
     ship_name: Optional[str] = None
     failed_jita_type_ids: tuple[TypeID, ...] = ()
+    targets_unavailable: bool = False
 
     # Grand totals - Jita
     @property
