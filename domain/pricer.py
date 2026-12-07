@@ -167,6 +167,13 @@ class LocalPriceData:
 # PricedItem - Item with complete price information
 # =============================================================================
 
+def stock_pct_of_target(stock: int, target_qty: Optional[int]) -> Optional[float]:
+    """Stock as a percent of the doctrine target. None when there is no target."""
+    if target_qty is None or target_qty <= 0:
+        return None
+    return stock / target_qty * 100
+
+
 @dataclass(frozen=True)
 class PricedItem:
     """
@@ -186,6 +193,8 @@ class PricedItem:
         days_of_stock: Days of stock remaining based on avg sales
         is_doctrine: Whether item is used in doctrines
         doctrine_ships: List of ships/fits using this item
+        target_qty: Doctrine target, MAX(qty per fit * fit target) across the
+            active market's fits that use this item. None if no fit uses it.
     """
     image_url: str
     item: ParsedItem
@@ -200,6 +209,7 @@ class PricedItem:
     is_doctrine: bool = False
     doctrine_ships: tuple[str, ...] = field(default_factory=tuple)
     has_local_data: bool = True
+    target_qty: Optional[int] = None
 
     @property
     def quantity(self) -> int:
@@ -259,6 +269,17 @@ class PricedItem:
         """True if at least one price source has data."""
         return self.jita_sell > 0 or self.local_sell > 0
 
+    @property
+    def pct_of_target(self) -> Optional[float]:
+        """Local sell volume as a percent of target_qty.
+
+        None when the local lookup failed: local_sell_volume is then 0 by
+        default, not a measured empty market.
+        """
+        if not self.has_local_data:
+            return None
+        return stock_pct_of_target(self.local_sell_volume, self.target_qty)
+
     def to_dict(self) -> dict:
         """Convert to dictionary for DataFrame creation."""
         return {
@@ -281,6 +302,8 @@ class PricedItem:
             "Local Buy Vol": self.local_buy_volume,
             "Avg Daily Vol": self.avg_daily_volume,
             "Days of Stock": self.days_of_stock,
+            "Target": self.target_qty,
+            "% of Target": self.pct_of_target,
             "Is Doctrine": self.is_doctrine,
             "Doctrine Ships": list(self.doctrine_ships),
         }
@@ -391,7 +414,11 @@ class PricerResult:
             return pd.DataFrame()
 
         data = [item.to_dict() for item in self.items]
-        return pd.DataFrame(data)
+        df = pd.DataFrame(data)
+        # A column of only None would be object dtype; keep both numeric.
+        target_columns = ["Target", "% of Target"]
+        df[target_columns] = df[target_columns].astype("float64")
+        return df
 
     def get_totals_dict(self) -> dict:
         """Get summary totals as a dictionary."""
@@ -426,6 +453,14 @@ class ItemAvailability:
     is_bottleneck: bool
     isk_per_unit: Price
     stock_unknown: bool = False
+    target_qty: Optional[int] = None
+
+    @property
+    def pct_of_target(self) -> Optional[float]:
+        """stock_used (the "In Stock" value) as a percent of target_qty."""
+        if self.stock_unknown:
+            return None
+        return stock_pct_of_target(self.stock_used, self.target_qty)
 
     def __post_init__(self):
         if self.quantity_per_fit < 0:

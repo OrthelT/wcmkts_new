@@ -1,0 +1,388 @@
+"""Tests for doctrine target quantities on the Pricer page.
+
+Covers the target quantity attached to each priced item, stock as a percent
+of that target, and the "below target" row filter.
+"""
+
+from unittest.mock import Mock
+
+import pandas as pd
+import pytest
+from sqlalchemy import create_engine, text
+
+from domain.pricer import (
+    InputFormat,
+    LocalPriceData,
+    ParsedItem,
+    PricedItem,
+    PricerResult,
+    SlotType,
+)
+from services.price_service import BatchPriceResult
+from services.pricer_service import PricerService, compute_fit_availability
+
+
+def _make_item(
+    *,
+    type_id: int = 1,
+    quantity: int = 1,
+    local_sell_volume: int = 0,
+    target_qty: int | None = None,
+    has_local_data: bool = True,
+) -> PricedItem:
+    parsed = ParsedItem(
+        type_name="Module",
+        quantity=quantity,
+        type_id=type_id,
+        resolved_name="Module",
+        category_name="Module",
+        slot_type=SlotType.LOW,
+    )
+    return PricedItem(
+        image_url=f"https://images.evetech.net/types/{type_id}/icon",
+        item=parsed,
+        local_sell_volume=local_sell_volume,
+        target_qty=target_qty,
+        has_local_data=has_local_data,
+    )
+
+
+# =============================================================================
+# PricedItem: stock as a percent of target
+# =============================================================================
+
+
+@pytest.mark.parametrize(
+    "stock, target_qty, want",
+    [
+        (50, 200, 25.0),
+        (200, 200, 100.0),
+        (500, 200, 250.0),
+        (0, 200, 0.0),
+    ],
+)
+def test_pct_of_target_is_local_sell_volume_over_target(stock, target_qty, want):
+    item = _make_item(local_sell_volume=stock, target_qty=target_qty)
+
+    assert item.pct_of_target == want
+
+
+def test_pct_of_target_is_none_for_item_without_target():
+    item = _make_item(local_sell_volume=50, target_qty=None)
+
+    assert item.pct_of_target is None
+
+
+def test_pct_of_target_is_none_for_zero_target():
+    item = _make_item(local_sell_volume=50, target_qty=0)
+
+    assert item.pct_of_target is None
+
+
+def test_pct_of_target_is_none_when_local_stock_is_unknown():
+    # A failed local lookup leaves local_sell_volume at 0. Reporting 0% of
+    # target would claim the market is empty when the stock is unknown.
+    item = _make_item(local_sell_volume=0, target_qty=200, has_local_data=False)
+
+    assert item.pct_of_target is None
+
+
+def test_dataframe_has_target_columns_as_numbers():
+    result = PricerResult(
+        items=[
+            _make_item(type_id=1, local_sell_volume=50, target_qty=200),
+            _make_item(type_id=2, local_sell_volume=50, target_qty=None),
+        ],
+        input_type=InputFormat.MULTIBUY,
+    )
+
+    df = result.to_dataframe()
+
+    assert df["Target"].iloc[0] == 200
+    assert pd.isna(df["Target"].iloc[1])
+    assert df["% of Target"].iloc[0] == 25.0
+    assert pd.isna(df["% of Target"].iloc[1])
+
+
+def test_dataframe_target_columns_are_numeric_when_no_item_has_a_target():
+    # All-None columns default to object dtype, which breaks numeric
+    # comparison and the progress column.
+    result = PricerResult(
+        items=[_make_item(type_id=1, local_sell_volume=50, target_qty=None)],
+        input_type=InputFormat.MULTIBUY,
+    )
+
+    df = result.to_dataframe()
+
+    assert df["Target"].dtype == "float64"
+    assert df["% of Target"].dtype == "float64"
+
+
+# =============================================================================
+# Fit availability: target compared with the stock the row displays
+# =============================================================================
+
+
+def _eft_result(items: list[PricedItem]) -> PricerResult:
+    return PricerResult(
+        items=items, input_type=InputFormat.EFT, fit_name="Fit", ship_name="Rifter"
+    )
+
+
+def test_fit_availability_carries_target_qty():
+    result = _eft_result([_make_item(type_id=1, local_sell_volume=10, target_qty=40)])
+
+    summary = compute_fit_availability(result)
+
+    assert summary.items[0].target_qty == 40
+    assert summary.items[0].pct_of_target == 25.0
+
+
+def test_fit_availability_pct_uses_equivalent_stock_when_supplied():
+    result = _eft_result([_make_item(type_id=1, local_sell_volume=10, target_qty=40)])
+
+    summary = compute_fit_availability(result, aggregated_stock={1: 30})
+
+    assert summary.items[0].stock_used == 30
+    assert summary.items[0].pct_of_target == 75.0
+
+
+def test_fit_availability_pct_is_none_when_stock_is_unknown():
+    result = _eft_result(
+        [_make_item(type_id=1, target_qty=40, has_local_data=False)]
+    )
+
+    summary = compute_fit_availability(result)
+
+    assert summary.items[0].target_qty == 40
+    assert summary.items[0].pct_of_target is None
+
+
+# =============================================================================
+# PricerService: target quantities come from the doctrine repository
+# =============================================================================
+
+
+def _build_service(doctrine_repo) -> PricerService:
+    sde_engine = create_engine("sqlite:///:memory:")
+    with sde_engine.begin() as conn:
+        conn.execute(text(
+            "CREATE TABLE sdetypes ("
+            " typeID INTEGER PRIMARY KEY, typeName TEXT, groupName TEXT,"
+            " categoryName TEXT, volume REAL, repackagedVolume REAL)"
+        ))
+        conn.execute(text(
+            "CREATE TABLE localizations (type_id INTEGER, language TEXT, type_name TEXT)"
+        ))
+        conn.execute(text(
+            "INSERT INTO sdetypes VALUES "
+            " (34, 'Tritanium', 'Mineral', 'Material', 0.01, NULL),"
+            " (35, 'Pyerite', 'Mineral', 'Material', 0.01, NULL)"
+        ))
+    sde_db = Mock()
+    sde_db.engine = sde_engine
+
+    mkt_engine = create_engine("sqlite:///:memory:")
+    with mkt_engine.begin() as conn:
+        conn.execute(text(
+            "CREATE TABLE marketstats (type_id INTEGER, avg_volume REAL,"
+            " days_remaining REAL, total_volume_remain INTEGER)"
+        ))
+        conn.execute(text(
+            "CREATE TABLE doctrines (type_id INTEGER, ship_name TEXT, fits_on_mkt INTEGER)"
+        ))
+    mkt_db = Mock()
+    mkt_db.engine = mkt_engine
+
+    market_repo = Mock()
+    market_repo.get_local_prices.return_value = {
+        34: LocalPriceData(type_id=34, min_sell_price=5.0, total_sell_volume=300),
+        35: LocalPriceData(type_id=35, min_sell_price=9.0, total_sell_volume=700),
+    }
+    price_service = Mock()
+    price_service.get_jita_prices.return_value = BatchPriceResult()
+
+    return PricerService(
+        sde_db, mkt_db, market_repo, price_service, doctrine_repo=doctrine_repo
+    )
+
+
+def test_price_input_attaches_target_qty_to_doctrine_items_only():
+    doctrine_repo = Mock()
+    doctrine_repo.get_target_quantities.return_value = pd.DataFrame(
+        [{"type_id": 34, "target_qty": 1200}]
+    )
+    service = _build_service(doctrine_repo)
+
+    result = service.price_input("Tritanium\t10\nPyerite\t10")
+
+    by_id = {item.type_id: item for item in result.items}
+    assert by_id[34].target_qty == 1200
+    assert by_id[34].pct_of_target == 25.0
+    assert by_id[35].target_qty is None
+
+
+def test_price_input_without_doctrine_repo_leaves_targets_empty():
+    service = _build_service(doctrine_repo=None)
+
+    result = service.price_input("Tritanium\t10")
+
+    assert result.items[0].target_qty is None
+
+
+def test_price_input_skips_null_target_quantity():
+    # ship_targets.ship_target can be NULL, which makes MAX(fit_qty * NULL) NULL.
+    doctrine_repo = Mock()
+    doctrine_repo.get_target_quantities.return_value = pd.DataFrame(
+        [{"type_id": 34, "target_qty": None}]
+    )
+    service = _build_service(doctrine_repo)
+
+    result = service.price_input("Tritanium\t10")
+
+    assert result.items[0].target_qty is None
+
+
+# =============================================================================
+# Row filter: below target
+# =============================================================================
+
+
+def _table(pcts: list) -> pd.DataFrame:
+    return pd.DataFrame(
+        {"type_id": list(range(1, len(pcts) + 1)), "% of Target": pcts}
+    )
+
+
+def test_below_target_filter_keeps_only_rows_under_100_percent():
+    from pages.pricer import BELOW_TARGET_FILTER, apply_row_filters
+
+    df = _table([25.0, 99.9, 100.0, 250.0, None])
+
+    filtered = apply_row_filters(df, [BELOW_TARGET_FILTER])
+
+    assert filtered["type_id"].tolist() == [1, 2]
+
+
+def test_no_selected_filter_keeps_every_row():
+    from pages.pricer import apply_row_filters
+
+    df = _table([25.0, 100.0, None])
+
+    filtered = apply_row_filters(df, [])
+
+    assert filtered["type_id"].tolist() == [1, 2, 3]
+
+
+def test_below_target_filter_returns_no_rows_when_no_item_has_a_target():
+    from pages.pricer import BELOW_TARGET_FILTER, apply_row_filters
+
+    df = pd.DataFrame({"type_id": [1, 2], "% of Target": [None, None]})
+
+    filtered = apply_row_filters(df, [BELOW_TARGET_FILTER])
+
+    assert filtered.empty
+
+
+# =============================================================================
+# Row filter: above Jita price
+# =============================================================================
+
+
+def _price_table(rows: list[tuple[float, float]]) -> pd.DataFrame:
+    """Rows of (local sell, Jita sell); type_id is the 1-based row number."""
+    return pd.DataFrame(
+        {
+            "type_id": list(range(1, len(rows) + 1)),
+            "Local Sell": [local for local, _ in rows],
+            "Jita Sell": [jita for _, jita in rows],
+        }
+    )
+
+
+def test_above_jita_filter_keeps_rows_with_local_sell_over_the_jita_percent():
+    from pages.pricer import ABOVE_JITA_FILTER, apply_row_filters
+
+    # Jita sell 100 with a 120% threshold: only a local sell above 120 passes.
+    df = _price_table([(121.0, 100.0), (120.0, 100.0), (110.0, 100.0), (80.0, 100.0)])
+
+    filtered = apply_row_filters(df, [ABOVE_JITA_FILTER], above_jita_pct=120)
+
+    assert filtered["type_id"].tolist() == [1]
+
+
+def test_above_jita_filter_uses_the_given_percent():
+    from pages.pricer import ABOVE_JITA_FILTER, apply_row_filters
+
+    df = _price_table([(121.0, 100.0), (151.0, 100.0)])
+
+    filtered = apply_row_filters(df, [ABOVE_JITA_FILTER], above_jita_pct=150)
+
+    assert filtered["type_id"].tolist() == [2]
+
+
+def test_above_jita_filter_drops_rows_without_a_jita_price():
+    # A failed Jita lookup stores 0. Any local price beats 0, so without this
+    # exclusion the filter would claim the item sells above Jita.
+    from pages.pricer import ABOVE_JITA_FILTER, apply_row_filters
+
+    df = _price_table([(500.0, 0.0), (500.0, 100.0)])
+
+    filtered = apply_row_filters(df, [ABOVE_JITA_FILTER], above_jita_pct=120)
+
+    assert filtered["type_id"].tolist() == [2]
+
+
+def test_above_jita_filter_drops_rows_without_local_sell_orders():
+    from pages.pricer import ABOVE_JITA_FILTER, apply_row_filters
+
+    df = _price_table([(0.0, 100.0)])
+
+    filtered = apply_row_filters(df, [ABOVE_JITA_FILTER], above_jita_pct=120)
+
+    assert filtered.empty
+
+
+def test_two_selected_filters_keep_rows_that_pass_both():
+    from pages.pricer import ABOVE_JITA_FILTER, BELOW_TARGET_FILTER, apply_row_filters
+
+    df = _price_table([(130.0, 100.0), (130.0, 100.0), (80.0, 100.0)])
+    df["% of Target"] = [25.0, 150.0, 25.0]
+
+    filtered = apply_row_filters(
+        df, [BELOW_TARGET_FILTER, ABOVE_JITA_FILTER], above_jita_pct=120
+    )
+
+    assert filtered["type_id"].tolist() == [1]
+
+
+def test_above_jita_pill_label_names_the_percent():
+    from ui.i18n import translate_text
+
+    assert "120%" in translate_text("en", "pricer.filter.above_jita", pct=120)
+
+
+# =============================================================================
+# i18n
+# =============================================================================
+
+TARGET_KEYS = [
+    "pricer.show_targets",
+    "pricer.show_targets_help",
+    "pricer.column_target",
+    "pricer.column_target_help",
+    "pricer.column_pct_of_target",
+    "pricer.column_pct_of_target_help",
+    "pricer.filter.label",
+    "pricer.filter.below_target",
+    "pricer.filter.above_jita",
+    "pricer.filter.no_matches",
+]
+
+
+def test_target_keys_present_in_all_languages():
+    from ui.i18n import TRANSLATIONS
+
+    for lang, table in TRANSLATIONS.items():
+        for key in TARGET_KEYS:
+            assert key in table, f"missing {key} in {lang}"

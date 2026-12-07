@@ -31,6 +31,7 @@ from services import get_pricer_service
 from services.module_equivalents_service import get_module_equivalents_service
 from services.pricer_service import compute_fit_availability
 from services.type_name_localization import apply_localized_names, get_localized_name
+from settings_service import SettingsService
 from state import get_active_language, ss_get, ss_has, ss_init, ss_set
 from ui.formatters import (
     drop_localized_backup_columns,
@@ -70,9 +71,32 @@ def round_columns(df: pd.DataFrame, columns: list[str]) -> pd.DataFrame:
 # =============================================================================
 
 
+TARGET_COLUMNS = ["Target", "% of Target"]
+
+
+def _target_column_config(language_code: str) -> dict:
+    """Doctrine target and stock-as-percent-of-target columns, shared by both tables."""
+    return {
+        "Target": st.column_config.NumberColumn(
+            translate_text(language_code, "pricer.column_target"),
+            help=translate_text(language_code, "pricer.column_target_help"),
+            format="localized",
+        ),
+        "% of Target": st.column_config.ProgressColumn(
+            translate_text(language_code, "pricer.column_pct_of_target"),
+            help=translate_text(language_code, "pricer.column_pct_of_target_help"),
+            min_value=0,
+            max_value=100,
+            format="%d%%",
+            color="auto",
+        ),
+    }
+
+
 def get_pricer_column_config(short_name: str = "4H", language_code: str = "en") -> dict:
     """Column configuration for the main pricer results table."""
     return {
+        **_target_column_config(language_code),
         "image_url": st.column_config.ImageColumn(
             translate_text(language_code, "pricer.column_icon"),
             help=translate_text(language_code, "pricer.column_icon_help"),
@@ -209,6 +233,7 @@ def get_pricer_column_config(short_name: str = "4H", language_code: str = "en") 
 def _fit_availability_column_config(language_code: str, short_name: str = "4H") -> dict:
     """Column configuration for the Fit Availability breakdown table."""
     return {
+        **_target_column_config(language_code),
         "image_url": st.column_config.ImageColumn(
             translate_text(language_code, "pricer.column_icon"),
             help=translate_text(language_code, "pricer.column_icon_help"),
@@ -492,7 +517,7 @@ def _render_display_toggle(
 
 def _render_control_row(language_code: str):
     """Toggle row above the input area."""
-    c1, c2, c3, c4 = st.columns(4)
+    c1, c2, c3, c4, c5 = st.columns(5)
     with c1:
         _render_display_toggle(
             "pricer.show_jita_prices", "show_jita_prices", "pricer_show_jita", language_code,
@@ -504,16 +529,74 @@ def _render_control_row(language_code: str):
         )
     with c3:
         _render_display_toggle(
+            "pricer.show_targets", "show_targets", "pricer_show_targets",
+            language_code, help_key="pricer.show_targets_help",
+        )
+    with c4:
+        _render_display_toggle(
             "pricer.highlight_doctrine_items", "highlight_doctrine",
             "pricer_highlight_doctrine", language_code,
             help_key="pricer.highlight_doctrine_items_help",
         )
-    with c4:
+    with c5:
         _render_display_toggle(
             "pricer.fits.toggle_equivalents", "pricer_fit_equivalents_cb",
             "pricer_fit_equivalents", language_code,
             help_key="pricer.fits.toggle_equivalents_help",
         )
+
+
+# Row filters for the results tables. Values are ids; labels come from i18n.
+BELOW_TARGET_FILTER = "below_target"
+ABOVE_JITA_FILTER = "above_jita"
+ABOVE_JITA_PCT = SettingsService().pricer_above_jita_pct
+_ROW_FILTER_LABEL_KEYS = {
+    BELOW_TARGET_FILTER: "pricer.filter.below_target",
+    ABOVE_JITA_FILTER: "pricer.filter.above_jita",
+}
+
+
+def apply_row_filters(
+    df: pd.DataFrame, selected: list[str], *, above_jita_pct: float = ABOVE_JITA_PCT
+) -> pd.DataFrame:
+    """Keep the rows that pass every selected filter.
+
+    above_jita_pct: the above-Jita filter keeps rows whose local sell price is
+    more than this percent of the Jita sell price.
+    """
+    if BELOW_TARGET_FILTER in selected:
+        # A blank percent (no target, or stock unknown) is not below target.
+        df = df[pd.to_numeric(df["% of Target"], errors="coerce") < 100]
+    if ABOVE_JITA_FILTER in selected:
+        # A Jita sell of 0 means the Jita lookup failed, not a free item.
+        threshold = df["Jita Sell"] * above_jita_pct / 100
+        df = df[(df["Jita Sell"] > 0) & (df["Local Sell"] > threshold)]
+    return df
+
+
+def _render_row_filters(language_code: str, *, has_jita_prices: bool) -> list[str]:
+    """Render the filter pills and return the selected filter ids.
+
+    A filter is offered only while the columns it reads are shown: the target
+    columns for below-target, the Jita columns for above-Jita. The fit
+    availability table has no Jita columns, so it passes has_jita_prices=False.
+    """
+    options = []
+    if ss_get("pricer_show_targets", True):
+        options.append(BELOW_TARGET_FILTER)
+    if has_jita_prices and ss_get("pricer_show_jita", True):
+        options.append(ABOVE_JITA_FILTER)
+    if not options:
+        return []
+    return st.pills(
+        translate_text(language_code, "pricer.filter.label"),
+        options=options,
+        selection_mode="multi",
+        format_func=lambda f: translate_text(
+            language_code, _ROW_FILTER_LABEL_KEYS[f], pct=f"{ABOVE_JITA_PCT:g}"
+        ),
+        key="pricer_row_filters",
+    )
 
 
 def _render_items_table(result: PricerResult, market, sde_repo, language_code: str):
@@ -535,6 +618,7 @@ def _render_items_table(result: PricerResult, market, sde_repo, language_code: s
 
     show_jita = ss_get("pricer_show_jita", True)
     show_stock = ss_get("pricer_show_stock_metrics", True)
+    show_targets = ss_get("pricer_show_targets", True)
     highlight_doctrine = ss_get("pricer_highlight_doctrine", True)
 
     static_columns = ["image_url", "type_id", "Item", "Qty"]
@@ -550,10 +634,23 @@ def _render_items_table(result: PricerResult, market, sde_repo, language_code: s
     column_order = static_columns + price_columns
     if show_stock:
         column_order += stock_columns
+    if show_targets:
+        column_order += TARGET_COLUMNS
     if highlight_doctrine:
         column_order += doctrine_columns
     column_order += always_show
     column_order = [c for c in column_order if c in df.columns]
+
+    st.markdown(
+        f'<div style="font-size:0.9rem; font-weight:600; margin:8px 0 4px 0;">'
+        f"{translate_text(language_code, 'pricer.items')}"
+        "</div>",
+        unsafe_allow_html=True,
+    )
+    df = apply_row_filters(df, _render_row_filters(language_code, has_jita_prices=True))
+    if df.empty:
+        st.info(translate_text(language_code, "pricer.filter.no_matches"))
+        return
 
     styled_df = drop_localized_backup_columns(df.copy())
 
@@ -564,12 +661,6 @@ def _render_items_table(result: PricerResult, market, sde_repo, language_code: s
     elif show_stock and "Days of Stock" in df.columns:
         styled_df = styled_df.style.map(highlight_low_stock, subset=["Days of Stock"])
 
-    st.markdown(
-        f'<div style="font-size:0.9rem; font-weight:600; margin:8px 0 4px 0;">'
-        f"{translate_text(language_code, 'pricer.items')}"
-        "</div>",
-        unsafe_allow_html=True,
-    )
     st.data_editor(
         styled_df,
         hide_index=True,
@@ -577,6 +668,7 @@ def _render_items_table(result: PricerResult, market, sde_repo, language_code: s
         width="stretch",
         column_order=column_order,
         key="pricer_items_table",
+        placeholder="",  # blank, not "None", for items with no target
     )
 
 
@@ -714,6 +806,8 @@ def _render_fit_availability_table(
                 "Slot": item.slot_type.display_name,
                 "Per Fit": item.quantity_per_fit,
                 "In Stock": item.stock_used,
+                "Target": item.target_qty,
+                "% of Target": item.pct_of_target,
                 "Fits": item.fits_possible,
                 "Local Sell": item.isk_per_unit,
                 "Status": status_emoji,
@@ -721,6 +815,18 @@ def _render_fit_availability_table(
             }
         )
     df = pd.DataFrame(rows)
+    # A column of only None would be object dtype; keep both numeric.
+    df[TARGET_COLUMNS] = df[TARGET_COLUMNS].astype("float64")
+    df = apply_row_filters(df, _render_row_filters(language_code, has_jita_prices=False))
+    if df.empty:
+        st.info(translate_text(language_code, "pricer.filter.no_matches"))
+        return
+
+    column_order = ["image_url", "type_id", "Item", "Slot", "Per Fit", "In Stock"]
+    if ss_get("pricer_show_targets", True):
+        column_order += TARGET_COLUMNS
+    column_order += ["Fits", "Local Sell", "Status", "Equivalents"]
+
     styled = df.style.apply(
         _highlight_fit_row, axis=1, fits_available=summary.fits_available
     )
@@ -730,19 +836,9 @@ def _render_fit_availability_table(
         hide_index=True,
         column_config=_fit_availability_column_config(language_code, market.short_name),
         width="stretch",
-        column_order=[
-            "image_url",
-            "type_id",
-            "Item",
-            "Slot",
-            "Per Fit",
-            "In Stock",
-            "Fits",
-            "Local Sell",
-            "Status",
-            "Equivalents",
-        ],
+        column_order=column_order,
         key="fit_availability_table",
+        placeholder="",  # blank, not "None", for items with no target
     )
 
 
@@ -860,6 +956,7 @@ def main():
             "pricer_show_jita": True,
             "pricer_highlight_doctrine": True,
             "pricer_show_stock_metrics": True,
+            "pricer_show_targets": True,
             "pricer_fit_equivalents": True,
             "pricer_input_text": "",
         }

@@ -31,6 +31,7 @@ from services.parser_utils import (
     parse_input,
     RawParsedItem,
 )
+from repositories.doctrine_repo import DoctrineRepository
 from repositories.market_orders_repo import MarketOrdersRepository, get_market_orders_repository
 from logging_config import setup_logging
 import streamlit as st
@@ -180,13 +181,15 @@ class PricerService:
         mkt_db: DatabaseConfig,
         market_repo: MarketOrdersRepository,
         price_service: JitaPriceService,
-        logger_instance: Optional[logging.Logger] = None
+        logger_instance: Optional[logging.Logger] = None,
+        doctrine_repo: Optional[DoctrineRepository] = None,
     ):
         self._sde_lookup = SDELookupService(sde_db, logger_instance)
         self._sde_db = sde_db
         self._mkt_db = mkt_db
         self._market_repo = market_repo
         self._price_service = price_service
+        self._doctrine_repo = doctrine_repo
         self._logger = logger_instance or logger
 
     @classmethod
@@ -219,7 +222,10 @@ class PricerService:
             janice_api_key=janice_key,
         )
 
-        return cls(sde_db, mkt_db, market_repo, price_service)
+        return cls(
+            sde_db, mkt_db, market_repo, price_service,
+            doctrine_repo=DoctrineRepository(mkt_db),
+        )
 
     def get_market_stats(self, type_ids: list[int]) -> dict[int, dict]:
         """
@@ -311,6 +317,18 @@ class PricerService:
             self._logger.error(f"Error fetching doctrine info: {e}")
             return {tid: {'is_doctrine': False, 'ships': []} for tid in type_ids}
 
+    def get_target_quantities(self) -> dict[int, int]:
+        """Map type_id -> doctrine target, MAX(qty per fit * fit target).
+
+        Items in no doctrine fit on the active market are absent. Returns an
+        empty map when no doctrine repository is wired in.
+        """
+        if self._doctrine_repo is None:
+            return {}
+        df = self._doctrine_repo.get_target_quantities()
+        df = df.dropna(subset=["type_id", "target_qty"])
+        return dict(zip(df["type_id"].astype(int), df["target_qty"].astype(int)))
+
     def price_input(self, text: str) -> PricerResult:
         """
         Main entry point: parse input and return priced results.
@@ -369,6 +387,7 @@ class PricerService:
 
         # Step 6: Fetch doctrine information
         doctrine_info = self.get_doctrine_info(type_ids)
+        target_quantities = self.get_target_quantities()
 
         # Step 7: Combine into PricedItems
         priced_items = []
@@ -406,6 +425,7 @@ class PricerService:
                 is_doctrine=doctrine['is_doctrine'],
                 doctrine_ships=tuple(doctrine['ships']),
                 has_local_data=has_local_data,
+                target_qty=target_quantities.get(type_id),
             ))
 
         self._logger.info(
@@ -517,6 +537,7 @@ def compute_fit_availability(
             "used_equivalents": used_equivalents,
             "isk_per_unit": priced.local_sell,
             "stock_unknown": stock_unknown,
+            "target_qty": priced.target_qty,
         })
 
     if not raw_analyses:
@@ -538,6 +559,7 @@ def compute_fit_availability(
             is_bottleneck=(a["fits_possible"] == fits_available),
             isk_per_unit=a["isk_per_unit"],
             stock_unknown=a["stock_unknown"],
+            target_qty=a["target_qty"],
         )
         for a in raw_analyses
     ]
