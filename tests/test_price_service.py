@@ -284,3 +284,27 @@ def test_pricer_fallback_isolated_from_database_only_negative_cache():
     finally:
         ps._SHARED_JITA_PRICE_CACHE.clear()
         ps._PRICER_JITA_PRICE_CACHE.clear()
+
+
+def test_fuzzwork_malformed_rows_preserve_good_prices_across_chunks():
+    from services.price_service import FuzzworkProvider
+
+    def row(sell):
+        return {"sell": {"percentile": sell}, "buy": {"percentile": "9"}}
+
+    payloads = [{"34": row("10"), "35": row("not a price")},
+                {"36": row("30"), "37": None},
+                {"38": row("NaN"), "39": row("Infinity")}]
+    responses = []
+    for payload in payloads:
+        response = Mock()
+        response.json.return_value = payload
+        responses.append(response)
+    with (
+        patch.object(FuzzworkProvider, "BATCH_SIZE", 2),
+        patch("services.price_service.requests.get", side_effect=responses),
+        patch("services.price_service.time.sleep"),
+    ):
+        result = FuzzworkProvider().get_prices([34, 35, 36, 37, 38, 39])
+    assert result.to_dict() == {34: 10, 36: 30}
+    assert result.failed_ids == [35, 37, 38, 39]

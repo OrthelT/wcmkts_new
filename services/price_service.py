@@ -11,6 +11,7 @@ from datetime import datetime, timezone
 from typing import Protocol, Optional, Iterable
 from enum import Enum, auto
 import logging
+from math import isfinite
 import threading
 import time
 import requests
@@ -262,29 +263,34 @@ class FuzzworkProvider:
         """Parse Fuzzwork JSON response into BatchPriceResult."""
         prices = {}
         failed = []
+        if not isinstance(data, dict):
+            return BatchPriceResult(
+                source=PriceSource.JITA_FUZZWORK, failed_ids=list(requested_ids)
+            )
 
         for type_id in requested_ids:
-            type_id_str = str(type_id)
-
-            if type_id_str not in data:
-                failed.append(type_id)
-                continue
-
-            sell_data = data[type_id_str].get('sell', {})
-            buy_data = data[type_id_str].get('buy', {})
-            sell_price = sell_data.get('percentile')
-            buy_price = buy_data.get('percentile')
-
-            if sell_price is not None or buy_price is not None:
-                prices[type_id] = PriceResult.success_result(
+            try:
+                item = data[str(type_id)]
+                sell = item.get("sell", {}).get("percentile")
+                buy = item.get("buy", {}).get("percentile")
+                if sell is None and buy is None:
+                    raise ValueError("No buy/sell percentile price")
+                sell_price = float(sell or 0.0)
+                buy_price = float(buy or 0.0)
+                if not all(isfinite(price) and price >= 0 for price in (sell_price, buy_price)):
+                    raise ValueError("Invalid buy/sell percentile price")
+                result = PriceResult.success_result(
                     type_id=type_id,
-                    sell_price=float(sell_price or 0.0),
-                    buy_price=float(buy_price or 0.0),
+                    sell_price=sell_price,
+                    buy_price=buy_price,
                     source=PriceSource.JITA_FUZZWORK,
                 )
-            else:
+                prices[type_id] = result
+                if not result.success:
+                    failed.append(type_id)
+            except (KeyError, AttributeError, TypeError, ValueError) as error:
                 failed.append(type_id)
-                self._logger.warning(f"No buy/sell percentile price for type_id {type_id}")
+                self._logger.warning("Invalid Fuzzwork price for type_id %s: %s", type_id, error)
 
         return BatchPriceResult(
             prices=prices,
