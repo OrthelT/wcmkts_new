@@ -231,3 +231,56 @@ def test_fuzzwork_provider_chunks_requests_and_sleeps_between_chunks():
     assert mock_get.call_count == 3
     assert mock_sleep.call_count == 2
     mock_sleep.assert_has_calls([call(0.2), call(0.2)])
+
+
+def test_pricer_fallback_queries_only_missing_ids_and_caches_results():
+    from sqlalchemy import create_engine, text
+    import services.price_service as ps
+
+    engine = create_engine("sqlite://")
+    with engine.begin() as conn:
+        conn.execute(text("CREATE TABLE jita_prices (type_id INTEGER, sell_price REAL, buy_price REAL, last_updated TEXT)"))
+        conn.execute(text("INSERT INTO jita_prices VALUES (34, 10, 9, datetime('now'))"))
+    response = Mock()
+    response.json.return_value = {
+        "35": {"sell": {"percentile": "20"}, "buy": {"percentile": "19"}}
+    }
+    ps._PRICER_JITA_PRICE_CACHE.clear()
+    try:
+        service = ps.JitaPriceService.create_default(
+            SimpleNamespace(engine=engine), allow_api_fallback=True,
+        )
+        with patch.object(ps.requests, "get", return_value=response) as get:
+            first = service.get_jita_prices([34, 35, 35])
+            second = service.get_jita_prices([35, 34])
+        assert first.prices == second.prices
+        assert first.failed_ids == []
+        assert first.prices[34].source == ps.PriceSource.JITA_DATABASE
+        assert first.prices[35].source == ps.PriceSource.JITA_FUZZWORK
+        assert first.prices[35].buy_price == 19
+        assert get.call_count == 1
+        assert get.call_args.args[0].endswith("types=35")
+    finally:
+        ps._PRICER_JITA_PRICE_CACHE.clear()
+        engine.dispose()
+
+
+def test_pricer_fallback_isolated_from_database_only_negative_cache():
+    import requests
+    import services.price_service as ps
+
+    ps._SHARED_JITA_PRICE_CACHE.clear()
+    ps._PRICER_JITA_PRICE_CACHE.clear()
+    try:
+        database_only = ps.JitaPriceService.create_default()
+        assert database_only.get_jita_price(34).success is False
+        service = ps.JitaPriceService.create_default(allow_api_fallback=True)
+        with patch.object(ps.requests, "get", side_effect=requests.Timeout) as get:
+            result = service.get_jita_prices([34])
+        get.assert_called_once()
+        assert result.failed_ids == [34]
+        assert not result.prices[34].success
+        assert result.to_dict() == {}
+    finally:
+        ps._SHARED_JITA_PRICE_CACHE.clear()
+        ps._PRICER_JITA_PRICE_CACHE.clear()

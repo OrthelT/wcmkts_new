@@ -30,6 +30,7 @@ _PRICE_SERVICE_LOCK = threading.Lock()
 _PRICE_SERVICES: dict[str, "JitaPriceService"] = {}
 _PRICE_CACHE_LOCK = threading.Lock()
 _SHARED_JITA_PRICE_CACHE: dict[TypeID, "CachedPriceEntry"] = {}
+_PRICER_JITA_PRICE_CACHE: dict[TypeID, "CachedPriceEntry"] = {}
 
 API_BATCH_SIZE = 250
 API_CHUNK_DELAY_SECONDS = 2
@@ -192,11 +193,8 @@ class FuzzworkProvider:
     """
     Price provider using Fuzzwork API.
 
-    NOT in the default provider chain. Jita prices are served from the
-    backend-populated ``jita_prices`` table (see ``DatabasePriceProvider``
-    and ``JitaPriceService.create_default``). This class is retained for
-    explicit / out-of-band use only; wiring it back into the request path
-    reintroduces a blocking network call with a per-chunk ``time.sleep``.
+    Used after the database provider for explicit Pricer submissions. Other
+    pages remain database-only to avoid network calls during normal renders.
     """
 
     BASE_URL = "https://market.fuzzwork.co.uk/aggregates/"
@@ -751,28 +749,27 @@ class JitaPriceService:
         self._price_cache = price_cache if price_cache is not None else {}
 
     @classmethod
-    def create_default(cls, db_config=None, janice_api_key: Optional[str] = None) -> "JitaPriceService":
+    def create_default(
+        cls, db_config=None, janice_api_key: Optional[str] = None,
+        *, allow_api_fallback: bool = False,
+    ) -> "JitaPriceService":
         """
         Factory method to create service with default configuration.
 
         This is the recommended way to instantiate the service.
 
-        Jita prices are served exclusively from the backend-populated
-        ``jita_prices`` table via ``DatabasePriceProvider``. The live-API
-        providers (Fuzzwork, Janice) are intentionally NOT wired into the
-        default chain: Jita data is now produced by the backend pipeline,
-        and falling back to a live API in the request path reintroduced the
-        blocking network call (and per-chunk ``time.sleep``) this app no
-        longer wants. The provider classes remain available for explicit /
-        out-of-band use, and ``janice_api_key`` is accepted only for
-        backward-compatible call sites (it is ignored here).
+        Database prices take priority. Pricer opts into Fuzzwork fallback for
+        missing sell prices; ordinary page renders stay database-only.
+        ``janice_api_key`` is retained for compatibility and is unused.
         """
         logger = logging.getLogger(__name__)
 
-        # Provider chain: backend jita_prices DB cache only.
+        # Only explicit pricing requests opt into live lookups.
         providers = []
         if db_config:
             providers.append(DatabasePriceProvider(db_config, logger))
+        if allow_api_fallback:
+            providers.append(FuzzworkProvider(logger))
 
         jita_provider = FallbackPriceProvider(providers, logger)
 
@@ -785,7 +782,10 @@ class JitaPriceService:
             jita_provider=jita_provider,
             local_provider=local_provider,
             logger=logger,
-            price_cache=_SHARED_JITA_PRICE_CACHE,
+            price_cache=(
+                _PRICER_JITA_PRICE_CACHE if allow_api_fallback
+                else _SHARED_JITA_PRICE_CACHE
+            ),
         )
 
     # -------------------------------------------------------------------------
@@ -822,8 +822,7 @@ class JitaPriceService:
                 continue
             cached[type_id] = cached_result
 
-        # Fetch uncached. The Fuzzwork/Janice live-API providers are intentionally disabled since we now resolve on the backend. 
-        # The plumbing is maintained in case Jita prices are needed by a future feature. 
+        # Fetch uncached items through the configured provider chain.
         batch_source = PriceSource.JITA_DATABASE
         if uncached:
             result = self._jita_provider.get_prices(uncached)
@@ -994,6 +993,7 @@ def get_price_service(
     db_alias: Optional[str] = None,
     janice_api_key: Optional[str] = None,
     market_key: Optional[str] = None,
+    *, allow_api_fallback: bool = False,
 ) -> JitaPriceService:
     """
     Get or create a JitaPriceService instance.
@@ -1018,7 +1018,7 @@ def get_price_service(
         except (ImportError, Exception):
             resolved_market_key = resolved_db_alias
 
-    service_key = f"price_service_{resolved_market_key}"
+    service_key = f"price_service_{resolved_market_key}_{allow_api_fallback}"
 
     def _create_price_service() -> JitaPriceService:
         janice_key = janice_api_key
@@ -1032,7 +1032,8 @@ def get_price_service(
         db_config = DatabaseConfig(resolved_db_alias)
         return JitaPriceService.create_default(
             db_config=db_config,
-            janice_api_key=janice_key
+            janice_api_key=janice_key,
+            allow_api_fallback=allow_api_fallback,
         )
 
     with _PRICE_SERVICE_LOCK:

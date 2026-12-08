@@ -220,6 +220,7 @@ class PricerService:
         price_service = get_price_service(
             db_alias=db_alias,
             janice_api_key=janice_key,
+            allow_api_fallback=True,
         )
 
         return cls(
