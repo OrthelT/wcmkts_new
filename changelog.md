@@ -1,6 +1,9 @@
 
 # WinterCo Markets Change Log 
 
+## Unreleased
+- pricer: show numeric stock percentages and explicit stock status, with green at 80–120% of target, orange for understock/overstock, and red below 20%. Unknown values stay blank; percentages above 100% remain visible.
+
 ## 0.7.8
 - pricer: new Target and % of Target columns in the multibuy items table and the EFT fit availability table. Target is the largest (qty per fit × fit target) across the active hub's doctrine fits; % of Target shows local stock as a percent of it. A "Show Doctrine Targets" checkbox (on by default) shows or hides both columns.
 - pricer: filter pills for "Below target" and "Above 120% of Jita price" (multibuy only). Selected filters combine. The Jita threshold is set by `[pricer] above_jita_pct` in settings.toml (default 120).

@@ -144,6 +144,9 @@
     # The "above Jita" row filter keeps items whose local sell price is more
     # than this percent of the Jita sell price.
     above_jita_pct = 120
+    stock_critical_pct = 20
+    stock_healthy_min_pct = 80
+    stock_healthy_max_pct = 120
 
 [build_costs]
     # Material breakdown shows this structure when no compare structure is selected

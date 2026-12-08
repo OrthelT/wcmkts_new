@@ -492,3 +492,78 @@ def test_target_keys_present_in_all_languages():
     for lang, table in TRANSLATIONS.items():
         for key in TARGET_KEYS:
             assert key in table, f"missing {key} in {lang}"
+
+
+@pytest.mark.parametrize("percentage,band", [
+    (0, "critical"), (19.99, "critical"), (20, "understocked"),
+    (51, "understocked"), (79.99, "understocked"), (80, "healthy"),
+    (100, "healthy"), (120, "healthy"), (120.01, "overstocked"),
+    (150, "overstocked"), (None, None), (float("nan"), None),
+])
+def test_stock_target_bands(percentage, band):
+    from ui.stock_target import stock_target_band, stock_target_label, stock_target_style
+
+    assert stock_target_band(percentage) == band
+    if band is None:
+        assert stock_target_label(percentage, "en") == ""
+        assert stock_target_style(percentage) == ""
+    else:
+        assert stock_target_label(percentage, "en")
+        color = "#166534" if band == "healthy" else (
+            "#991b1b" if band == "critical" else "#9a3412"
+        )
+        assert color in stock_target_style(percentage)
+
+
+@pytest.mark.parametrize("highlight_doctrine", [True, False])
+def test_pricer_target_cells_are_colored_and_keep_numeric_overstock(monkeypatch, highlight_doctrine):
+    from types import SimpleNamespace
+    import pages.pricer as pricer
+
+    monkeypatch.setattr(pricer, "ss_get", lambda key, default=None:
+                        highlight_doctrine if key == "pricer_highlight_doctrine" else default)
+    monkeypatch.setattr(pricer, "apply_localized_names", lambda df, *a, **k: df)
+    monkeypatch.setattr(pricer, "_render_row_filters", lambda *a, **k: [])
+    editor = Mock()
+    monkeypatch.setattr(pricer.st, "data_editor", editor)
+    result = PricerResult(items=[
+        _make_item(type_id=1, local_sell_volume=150, target_qty=100),
+        _make_item(type_id=2, local_sell_volume=80, target_qty=100),
+        _make_item(type_id=3, has_local_data=False, target_qty=100),
+    ])
+    pricer._render_items_table(result, SimpleNamespace(short_name="4H"), None, "en")
+    styled = editor.call_args.args[0]
+    assert styled.data["% of Target"].iloc[0] == 150
+    assert styled.data["Stock Status"].tolist() == ["Overstocked", "Healthy", ""]
+    # Exercise pandas' actual styling pipeline, including row highlighting.
+    styled._compute()
+    column = styled.data.columns.get_loc("% of Target")
+    assert ("background-color", "#9a3412") in styled.ctx[(0, column)]
+    assert ("background-color", "#166534") in styled.ctx[(1, column)]
+    assert "Stock Status" in editor.call_args.kwargs["disabled"]
+    config = editor.call_args.kwargs["column_config"]["% of Target"]
+    assert config["type_config"]["type"] == "number"
+    assert "max_value" not in config["type_config"] or config["type_config"]["max_value"] is None
+
+
+def test_stock_band_settings_drive_labels_and_help(monkeypatch):
+    from settings_service import SettingsService
+    from ui.stock_target import stock_target_band
+    import pages.pricer as pricer
+
+    monkeypatch.setattr(SettingsService, "pricer_stock_bands", property(lambda self: (10, 70, 130)))
+    assert stock_target_band(75) == "healthy"
+    assert stock_target_band(125) == "healthy"
+    help_text = pricer._target_column_config("en")["Stock Status"]["help"]
+    assert "70–130%" in help_text
+
+
+def test_stock_status_labels_available_in_all_languages():
+    from ui.i18n import TRANSLATIONS, translate_text
+
+    keys = [f"pricer.stock.{key}" for key in
+            ["status", "critical", "understocked", "healthy", "overstocked", "bands_help"]]
+    for language, translations in TRANSLATIONS.items():
+        for key in keys:
+            assert key in translations
+            assert translate_text(language, key, critical=20, lower=80, upper=120) != key

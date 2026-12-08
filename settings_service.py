@@ -124,6 +124,17 @@ class SettingsService:
         return float(self.settings.get("pricer", {}).get("above_jita_pct", 120))
 
     @property
+    def pricer_stock_bands(self) -> tuple[float, float, float]:
+        """Critical cutoff and inclusive healthy range for Pricer stock."""
+        config = self.settings.get("pricer", {})
+        critical = float(config.get("stock_critical_pct", 20))
+        lower = float(config.get("stock_healthy_min_pct", 80))
+        upper = float(config.get("stock_healthy_max_pct", 120))
+        if not 0 <= critical < lower <= upper < float("inf"):
+            raise ValueError("Pricer stock bands must satisfy 0 <= critical < min <= max")
+        return critical, lower, upper
+
+    @property
     def default_material_structure_id(self) -> int | None:
         value = self.settings.get("build_costs", {}).get("default_material_structure_id")
         return int(value) if value is not None else None
