@@ -543,6 +543,7 @@ def test_pricer_target_cells_are_colored_and_keep_numeric_overstock(monkeypatch,
     assert "Stock Status" in editor.call_args.kwargs["disabled"]
     config = editor.call_args.kwargs["column_config"]["% of Target"]
     assert config["type_config"]["type"] == "number"
+    assert config["type_config"]["format"] == "%.2f%%"
     assert "max_value" not in config["type_config"] or config["type_config"]["max_value"] is None
 
 

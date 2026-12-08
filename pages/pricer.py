@@ -88,7 +88,7 @@ def _target_column_config(language_code: str) -> dict:
             translate_text(language_code, "pricer.column_pct_of_target"),
             help=translate_text(language_code, "pricer.column_pct_of_target_help"),
             min_value=0,
-            format="%d%%",
+            format="%.2f%%",
         ),
         "Stock Status": st.column_config.TextColumn(
             translate_text(language_code, "pricer.stock.status"),
