@@ -77,6 +77,28 @@ class SDELookupService:
             (repackaged volume when the type has one, since market items trade repackaged)
             or None if not found
         """
+        result = self._resolve_name(type_name)
+        if result is not None:
+            return result
+
+        # Handle truncated leading ', which is commonly treated by spreadsheets as store as text 
+        # and dropped when copy pasted from Excel/Google Sheets. 
+        name = type_name.strip()
+        if "'" in name and not name.startswith("'"):
+            self._logger.debug(f"No SDE match for {name!r}; retrying with a leading quote")
+            result = self._resolve_name(f"'{name}")
+            if result is not None:
+                self._logger.debug(
+                    f"Resolved {name!r} to {result['type_name']!r} "
+                    f"(type_id {result['type_id']}) by restoring its leading quote"
+                )
+            else:
+                self._logger.debug(f"No SDE match for {name!r} with a leading quote either")
+            return result
+        return None
+
+    def _resolve_name(self, type_name: str) -> Optional[dict]:
+        """Exact (English, then localized) lookup, falling back to a prefix match."""
         query = """
             SELECT typeID, typeName, groupName, categoryName,
                    COALESCE(repackagedVolume, volume) AS volume
@@ -437,8 +459,8 @@ class PricerService:
             f"({input_format.value} format, {len(parse_errors)} errors, "
             f"{len(failed_jita_type_ids)} Jita lookups failed)"
         )
-        self._logger.debug(parse_errors)
-        self._logger.debug(failed_jita_type_ids)
+        self._logger.debug(f"Unresolved or unparsed input lines: {parse_errors}")
+        self._logger.debug(f"Resolved type_ids with no Jita price: {failed_jita_type_ids}")
 
         return PricerResult(
             items=priced_items,

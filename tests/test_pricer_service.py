@@ -29,7 +29,9 @@ def _build_lookup_service():
             "INSERT INTO sdetypes VALUES "
             " (18, 'Plagioclase', 'Ore', 'Asteroid', 0.35, NULL),"
             " (34, 'Tritanium', 'Mineral', 'Material', 0.01, NULL),"
-            " (587, 'Rifter', 'Frigate', 'Ship', 27289.0, 2500.0)"
+            " (587, 'Rifter', 'Frigate', 'Ship', 27289.0, 2500.0),"
+            " (33440, '''Arbalest'' Rapid Heavy Missile Launcher I',"
+            "  'Missile Launcher Rapid Heavy', 'Module', 10.0, NULL)"
         ))
         conn.execute(text(
             "INSERT INTO localizations VALUES "
@@ -61,6 +63,22 @@ def test_resolve_item_matches_localized_prefix():
     assert result is not None
     assert result["type_id"] == 34
     assert result["type_name"] == "Tritanium"
+
+
+def test_resolve_item_restores_dropped_leading_quote():
+    # Spreadsheets hide a leading ' as a text marker, so pasted names lose it.
+    service = _build_lookup_service()
+
+    result = service.resolve_item("Arbalest' Rapid Heavy Missile Launcher I")
+
+    assert result is not None
+    assert result["type_id"] == 33440
+
+
+def test_resolve_item_does_not_prepend_quote_without_inner_quote():
+    service = _build_lookup_service()
+
+    assert service.resolve_item("Unknown Item") is None
 
 
 def test_resolve_item_prefers_repackaged_volume():
