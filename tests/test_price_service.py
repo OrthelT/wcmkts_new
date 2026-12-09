@@ -72,9 +72,9 @@ def test_price_cache_refreshes_only_after_entry_ttl_expires():
     service = JitaPriceService(jita_provider=provider, cache_ttl=7200)
 
     with patch("services.price_service.time.monotonic", side_effect=[100.0, 7299.0, 7301.0, 7301.5]):
-        first = service.get_jita_price(34)
-        second = service.get_jita_price(34)
-        third = service.get_jita_price(34)
+        first = service.get_jita_prices(34).prices[34]
+        second = service.get_jita_prices(34).prices[34]
+        third = service.get_jita_prices(34).prices[34]
 
     assert first.sell_price == 1.0
     assert second.sell_price == 1.0
@@ -127,13 +127,13 @@ def test_jita_cache_persists_across_market_switches():
             db_alias="wcmktprod",
             market_key="b9",
         )
-        first = b9_service.get_jita_price(34)
+        first = b9_service.get_jita_prices(34).prices[34]
 
         h4_service = price_service_module.get_price_service(
             db_alias="wcmktnorth",
             market_key="4h",
         )
-        second = h4_service.get_jita_price(34)
+        second = h4_service.get_jita_prices(34).prices[34]
 
     assert b9_service is not h4_service
     assert first.sell_price == 1.0
@@ -273,7 +273,7 @@ def test_pricer_fallback_isolated_from_database_only_negative_cache():
     ps._PRICER_JITA_PRICE_CACHE.clear()
     try:
         database_only = ps.JitaPriceService.create_default()
-        assert database_only.get_jita_price(34).success is False
+        assert database_only.get_jita_prices(34).prices[34].success is False
         service = ps.JitaPriceService.create_default(allow_api_fallback=True)
         with patch.object(ps.requests, "get", side_effect=requests.Timeout) as get:
             result = service.get_jita_prices([34])
@@ -308,3 +308,95 @@ def test_fuzzwork_malformed_rows_preserve_good_prices_across_chunks():
         result = FuzzworkProvider().get_prices([34, 35, 36, 37, 38, 39])
     assert result.to_dict() == {34: 10, 36: 30}
     assert result.failed_ids == [35, 37, 38, 39]
+
+
+def test_pricer_fallback_retries_after_network_failure():
+    import requests
+    import services.price_service as ps
+
+    response = Mock()
+    response.json.return_value = {"34": {"sell": {"percentile": "10"}, "buy": {"percentile": "9"}}}
+    ps._PRICER_JITA_PRICE_CACHE.clear()
+    try:
+        service = ps.JitaPriceService.create_default(allow_api_fallback=True)
+        with patch.object(ps.requests, "get", side_effect=[requests.Timeout, response]) as get:
+            first = service.get_jita_prices([34])
+            second = service.get_jita_prices([34])
+        assert first.retryable_ids == [34]
+        assert first.to_dict() == {}
+        assert second.to_dict() == {34: 10}
+        assert get.call_count == 2
+    finally:
+        ps._PRICER_JITA_PRICE_CACHE.clear()
+
+
+def test_fuzzwork_stops_after_first_failed_chunk():
+    import requests
+    from services.price_service import FuzzworkProvider
+
+    with (
+        patch.object(FuzzworkProvider, "BATCH_SIZE", 2),
+        patch("services.price_service.requests.get", side_effect=requests.Timeout) as get,
+        patch("services.price_service.time.sleep") as sleep,
+    ):
+        result = FuzzworkProvider(timeout=1).get_prices([34, 35, 36, 37, 38])
+    assert get.call_count == 1
+    assert get.call_args.kwargs["timeout"] == 1
+    sleep.assert_not_called()
+    assert result.failed_ids == [34, 35, 36, 37, 38]
+    assert result.retryable_ids == [34, 35, 36, 37, 38]
+
+
+def _provider(results):
+    from services.price_service import BatchPriceResult
+
+    provider = Mock()
+    provider.name = "Mock"
+    provider.get_prices.return_value = BatchPriceResult(prices=results)
+    return provider
+
+
+def test_fallback_keeps_earlier_buy_only_result():
+    from services.price_service import FallbackPriceProvider, PriceResult, PriceSource
+
+    db = _provider({34: PriceResult.success_result(34, 0.0, PriceSource.JITA_DATABASE, 100.0)})
+    api = _provider({34: PriceResult.success_result(34, 0.0, PriceSource.JITA_FUZZWORK, 90.0)})
+    result = FallbackPriceProvider([db, api]).get_prices([34])
+    assert result.prices[34].buy_price == 100.0
+    assert result.prices[34].source == PriceSource.JITA_DATABASE
+
+
+def test_fallback_batch_source_reflects_item_sources():
+    from services.price_service import FallbackPriceProvider, PriceResult, PriceSource
+
+    def ok(tid, source):
+        return PriceResult.success_result(tid, 10.0, source)
+
+    db = _provider({34: ok(34, PriceSource.JITA_DATABASE)})
+    api = _provider({35: ok(35, PriceSource.JITA_FUZZWORK)})
+    assert FallbackPriceProvider([db, api]).get_prices([34, 35]).source == PriceSource.MIXED
+
+    api_only = FallbackPriceProvider([_provider({}), api]).get_prices([35])
+    assert api_only.source == PriceSource.JITA_FUZZWORK
+
+    none = FallbackPriceProvider([_provider({})]).get_prices([36])
+    assert none.source == PriceSource.FALLBACK_ZERO
+
+
+def test_get_jita_prices_accepts_single_numpy_type_id():
+    import numpy as np
+    from services.price_service import JitaPriceService
+
+    service = JitaPriceService(jita_provider=DummyPriceProvider())
+
+    assert service.get_jita_prices(np.int64(34)).get_price() == 1.0
+
+
+def test_get_price_without_type_id_rejects_multi_item_batch():
+    import pytest
+    from services.price_service import JitaPriceService
+
+    service = JitaPriceService(jita_provider=DummyPriceProvider())
+
+    with pytest.raises(ValueError):
+        service.get_jita_prices([34, 35]).get_price()

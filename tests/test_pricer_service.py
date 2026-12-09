@@ -86,3 +86,28 @@ def test_resolve_item_prefers_repackaged_volume():
 
     assert service.resolve_item("Rifter")["volume"] == 2500.0
     assert service.resolve_item("Tritanium")["volume"] == 0.01
+
+
+def _build_pricer_service(sde_engine):
+    from services.pricer_service import PricerService
+
+    sde_db = Mock()
+    type(sde_db).engine = sde_engine
+    return PricerService(sde_db, Mock(), Mock(), Mock())
+
+
+def test_get_market_type_ids_excludes_types_without_market_group():
+    engine = create_engine("sqlite:///:memory:")
+    with engine.begin() as conn:
+        conn.execute(text("CREATE TABLE invTypes (typeID INTEGER, marketGroupID INTEGER)"))
+        conn.execute(text("INSERT INTO invTypes VALUES (34, 1857), (99, NULL)"))
+
+    service = _build_pricer_service(engine)
+
+    assert service.get_market_type_ids([34, 99, 12345]) == {34}
+
+
+def test_get_market_type_ids_returns_none_when_lookup_fails():
+    service = _build_pricer_service(create_engine("sqlite:///:memory:"))
+
+    assert service.get_market_type_ids([34]) is None
