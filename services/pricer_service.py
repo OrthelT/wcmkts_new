@@ -437,6 +437,8 @@ class PricerService:
             f"({input_format.value} format, {len(parse_errors)} errors, "
             f"{len(failed_jita_type_ids)} Jita lookups failed)"
         )
+        self._logger.debug(parse_errors)
+        self._logger.debug(failed_jita_type_ids)
 
         return PricerResult(
             items=priced_items,
