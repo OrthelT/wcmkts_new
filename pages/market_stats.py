@@ -173,7 +173,7 @@ def check_selected_item(
         st.session_state.selected_item = selected_item_label
         st.session_state.selected_item_en = selected_item_en
         st.session_state.selected_item_id = selected_item_id
-        jita_price = get_price_service().get_jita_price(selected_item_id).sell_price
+        jita_price = get_price_service().get_jita_prices(selected_item_id).get_price()
         st.session_state.jita_price = jita_price if jita_price else None
         return selected_item_id
 

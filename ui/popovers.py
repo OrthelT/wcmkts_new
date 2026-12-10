@@ -231,7 +231,7 @@ def render_market_popover(
                 elif show_jita:
                     from services import get_price_service
                     try:
-                        jita_price = get_price_service().get_jita_price(type_id).sell_price
+                        jita_price = get_price_service().get_jita_prices(type_id).get_price()
                     except Exception:
                         jita_price = 0.0
                 else:

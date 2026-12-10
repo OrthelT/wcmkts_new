@@ -15,7 +15,7 @@ Data Flow:
 from typing import Optional
 import logging
 import pandas as pd
-from sqlalchemy import text
+from sqlalchemy import bindparam, text
 
 from config import DatabaseConfig
 from domain.pricer import (
@@ -31,6 +31,7 @@ from services.parser_utils import (
     parse_input,
     RawParsedItem,
 )
+from repositories.base import BaseRepository
 from repositories.doctrine_repo import DoctrineRepository
 from repositories.market_orders_repo import MarketOrdersRepository, get_market_orders_repository
 from logging_config import setup_logging
@@ -77,6 +78,28 @@ class SDELookupService:
             (repackaged volume when the type has one, since market items trade repackaged)
             or None if not found
         """
+        result = self._resolve_name(type_name)
+        if result is not None:
+            return result
+
+        # Handle truncated leading ', which is commonly treated by spreadsheets as store as text 
+        # and dropped when copy pasted from Excel/Google Sheets. 
+        name = type_name.strip()
+        if "'" in name and not name.startswith("'"):
+            self._logger.debug(f"No SDE match for {name!r}; retrying with a leading quote")
+            result = self._resolve_name(f"'{name}")
+            if result is not None:
+                self._logger.debug(
+                    f"Resolved {name!r} to {result['type_name']!r} "
+                    f"(type_id {result['type_id']}) by restoring its leading quote"
+                )
+            else:
+                self._logger.debug(f"No SDE match for {name!r} with a leading quote either")
+            return result
+        return None
+
+    def _resolve_name(self, type_name: str) -> Optional[dict]:
+        """Exact (English, then localized) lookup, falling back to a prefix match."""
         query = """
             SELECT typeID, typeName, groupName, categoryName,
                    COALESCE(repackagedVolume, volume) AS volume
@@ -202,7 +225,7 @@ class PricerService:
             janice_api_key: Janice API key for Jita price fallback.
                 If None, attempts to read from st.secrets.
         """
-        from settings_service import resolve_db_alias
+        from settings_service import SettingsService, resolve_db_alias
         db_alias = resolve_db_alias(db_alias)
 
         sde_db = DatabaseConfig("sde")
@@ -220,6 +243,8 @@ class PricerService:
         price_service = get_price_service(
             db_alias=db_alias,
             janice_api_key=janice_key,
+            allow_api_fallback=True,
+            api_timeout=SettingsService().pricer_fuzzwork_timeout_seconds,
         )
 
         return cls(
@@ -268,6 +293,25 @@ class PricerService:
         except Exception as e:
             self._logger.error(f"Error fetching market stats: {e}")
             return {}
+
+    def get_market_type_ids(self, type_ids: list[int]) -> Optional[set[int]]:
+        """
+        Return the type_ids that have a market group, so can have a Jita price.
+
+        Returns None when the SDE lookup fails; the caller then prices every id.
+        """
+        if not type_ids:
+            return set()
+        query = text(
+            "SELECT typeID FROM invTypes "
+            "WHERE typeID IN :ids AND marketGroupID IS NOT NULL"
+        ).bindparams(bindparam("ids", expanding=True))
+        try:
+            df = BaseRepository(self._sde_db).read_df(query, params={"ids": list(type_ids)})
+        except Exception as e:
+            self._logger.error(f"Market group lookup failed: {e}")
+            return None
+        return set(df["typeID"].astype(int))
 
     def get_doctrine_info(self, type_ids: list[int]) -> dict[int, dict]:
         """
@@ -381,8 +425,14 @@ class PricerService:
         # Step 3: Get type IDs for price lookup
         type_ids = [item.type_id for item in resolved if item.type_id]
 
-        # Step 4: Fetch prices
-        jita_prices = self._price_service.get_jita_prices(type_ids).prices
+        # Step 4: Fetch prices. Items with no market group can never have a
+        # Jita price, so they skip the lookup (and its Fuzzwork fallback).
+        market_type_ids = self.get_market_type_ids(type_ids)
+        jita_type_ids = (
+            type_ids if market_type_ids is None
+            else [tid for tid in type_ids if tid in market_type_ids]
+        )
+        jita_prices = self._price_service.get_jita_prices(jita_type_ids).prices
         local_prices = self._market_repo.get_local_prices(type_ids)
 
         # Step 5: Fetch market stats (avg volume, days remaining)
@@ -436,6 +486,8 @@ class PricerService:
             f"({input_format.value} format, {len(parse_errors)} errors, "
             f"{len(failed_jita_type_ids)} Jita lookups failed)"
         )
+        self._logger.debug(f"Unresolved or unparsed input lines: {parse_errors}")
+        self._logger.debug(f"Resolved type_ids with no Jita price: {failed_jita_type_ids}")
 
         return PricerResult(
             items=priced_items,

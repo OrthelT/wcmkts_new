@@ -1,6 +1,12 @@
 
 # WinterCo Markets Change Log 
 
+## Unreleased
+- pricer: fetch missing Jita sell prices from Fuzzwork after the database lookup, with per-item caching. Other pages remain database-only.
+  - Fuzzwork requests time out after `[pricer] fuzzwork_timeout_seconds` (default 5), and the first failed request skips the remaining chunks. Network failures are not cached, so the next submission tries again.
+  - Items with no market group skip the Jita lookup.
+- price service: removed `JitaPriceService.get_jita_price()`. Single-item callers use `get_jita_prices(type_id).get_price()`.
+
 ## 0.7.8
 - pricer: new Target and % of Target columns in the multibuy items table and the EFT fit availability table. Target is the largest (qty per fit × fit target) across the active hub's doctrine fits; % of Target shows local stock as a percent of it. A "Show Doctrine Targets" checkbox (on by default) shows or hides both columns.
 - pricer: filter pills for "Below target" and "Above 120% of Jita price" (multibuy only). Selected filters combine. The Jita threshold is set by `[pricer] above_jita_pct` in settings.toml (default 120).

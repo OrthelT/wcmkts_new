@@ -124,6 +124,10 @@ class SettingsService:
         return float(self.settings.get("pricer", {}).get("above_jita_pct", 120))
 
     @property
+    def pricer_fuzzwork_timeout_seconds(self) -> float:
+        return float(self.settings.get("pricer", {}).get("fuzzwork_timeout_seconds", 5))
+
+    @property
     def default_material_structure_id(self) -> int | None:
         value = self.settings.get("build_costs", {}).get("default_material_structure_id")
         return int(value) if value is not None else None

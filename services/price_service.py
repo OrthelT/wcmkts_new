@@ -11,6 +11,8 @@ from datetime import datetime, timezone
 from typing import Protocol, Optional, Iterable
 from enum import Enum, auto
 import logging
+from math import isfinite
+from numbers import Integral
 import threading
 import time
 import requests
@@ -30,6 +32,7 @@ _PRICE_SERVICE_LOCK = threading.Lock()
 _PRICE_SERVICES: dict[str, "JitaPriceService"] = {}
 _PRICE_CACHE_LOCK = threading.Lock()
 _SHARED_JITA_PRICE_CACHE: dict[TypeID, "CachedPriceEntry"] = {}
+_PRICER_JITA_PRICE_CACHE: dict[TypeID, "CachedPriceEntry"] = {}
 
 API_BATCH_SIZE = 250
 API_CHUNK_DELAY_SECONDS = 2
@@ -55,6 +58,7 @@ class PriceSource(Enum):
     JITA_DATABASE = auto()
     MARKET_AVERAGE = auto()
     FALLBACK_ZERO = auto()
+    MIXED = auto()
 
 
 @dataclass(frozen=True)
@@ -117,19 +121,39 @@ class BatchPriceResult:
     prices: dict[TypeID, PriceResult] = field(default_factory=dict)
     source: PriceSource = PriceSource.JITA_FUZZWORK
     failed_ids: list[TypeID] = field(default_factory=list)
+    # Failed ids whose lookup hit a transient error (timeout, HTTP error).
+    # Callers must not cache these: the next request should try again.
+    retryable_ids: list[TypeID] = field(default_factory=list)
 
     @property
     def success_count(self) -> int:
         return sum(1 for p in self.prices.values() if p.success)
 
-    def get_price(self, type_id: TypeID, default: Price = 0.0) -> Price:
-        """Get price for a type_id, with default fallback."""
-        result = self.prices.get(type_id)
+    def get_price(self, type_id: Optional[TypeID] = None, default: Price = 0.0) -> Price:
+        """
+        Get the sell price for a type_id, with default fallback.
+
+        Omit type_id when the batch holds a single item.
+        """
+        if type_id is None:
+            if len(self.prices) > 1:
+                raise ValueError("get_price() needs a type_id when the batch holds several items")
+            result = next(iter(self.prices.values()), None)
+        else:
+            result = self.prices.get(type_id)
         return result.sell_price if result and result.success else default
 
     def to_dict(self) -> dict[TypeID, Price]:
         """Convert to simple type_id -> price mapping."""
         return {tid: r.sell_price for tid, r in self.prices.items() if r.has_sell_price}
+
+
+def _batch_source(prices: dict[TypeID, PriceResult]) -> PriceSource:
+    """Source shared by every priced result: MIXED if they differ, FALLBACK_ZERO if none."""
+    sources = {r.source for r in prices.values() if r.source != PriceSource.FALLBACK_ZERO}
+    if len(sources) == 1:
+        return sources.pop()
+    return PriceSource.MIXED if sources else PriceSource.FALLBACK_ZERO
 
 @dataclass
 class FitCostAnalysis:
@@ -192,11 +216,8 @@ class FuzzworkProvider:
     """
     Price provider using Fuzzwork API.
 
-    NOT in the default provider chain. Jita prices are served from the
-    backend-populated ``jita_prices`` table (see ``DatabasePriceProvider``
-    and ``JitaPriceService.create_default``). This class is retained for
-    explicit / out-of-band use only; wiring it back into the request path
-    reintroduces a blocking network call with a per-chunk ``time.sleep``.
+    Used after the database provider for explicit Pricer submissions. Other
+    pages remain database-only to avoid network calls during normal renders.
     """
 
     BASE_URL = "https://market.fuzzwork.co.uk/aggregates/"
@@ -205,8 +226,9 @@ class FuzzworkProvider:
     BATCH_SIZE = API_BATCH_SIZE
     CHUNK_DELAY_SECONDS = API_CHUNK_DELAY_SECONDS
 
-    def __init__(self, logger: Optional[logging.Logger] = None):
+    def __init__(self, logger: Optional[logging.Logger] = None, timeout: float = TIMEOUT):
         self._logger = logger or logging.getLogger(__name__)
+        self._timeout = timeout
 
     @property
     def name(self) -> str:
@@ -223,6 +245,7 @@ class FuzzworkProvider:
             return BatchPriceResult()
         all_prices: dict[TypeID, PriceResult] = {}
         failed_ids: set[TypeID] = set()
+        retryable_ids: set[TypeID] = set()
         chunks = _chunked(type_ids, self.BATCH_SIZE)
 
         for index, chunk in enumerate(chunks):
@@ -236,7 +259,7 @@ class FuzzworkProvider:
                     len(chunk),
                 )
 
-                response = requests.get(url, timeout=self.TIMEOUT)
+                response = requests.get(url, timeout=self._timeout)
                 response.raise_for_status()
 
                 data = response.json()
@@ -244,12 +267,17 @@ class FuzzworkProvider:
                 all_prices.update(chunk_result.prices)
                 failed_ids.update(chunk_result.failed_ids)
 
-            except requests.exceptions.Timeout:
-                self._logger.error("Fuzzwork API timeout on chunk %s/%s", index + 1, len(chunks))
-                failed_ids.update(chunk)
             except requests.exceptions.RequestException as e:
-                self._logger.error("Fuzzwork API error on chunk %s/%s: %s", index + 1, len(chunks), e)
-                failed_ids.update(chunk)
+                # One failed request means Fuzzwork is slow or down. Skip the
+                # remaining chunks rather than wait out each one's timeout.
+                self._logger.error(
+                    "Fuzzwork API error on chunk %s/%s, skipping remaining chunks: %s",
+                    index + 1, len(chunks), e,
+                )
+                skipped = [tid for rest in chunks[index:] for tid in rest]
+                failed_ids.update(skipped)
+                retryable_ids.update(skipped)
+                break
 
             if index < len(chunks) - 1:
                 time.sleep(self.CHUNK_DELAY_SECONDS)
@@ -258,35 +286,41 @@ class FuzzworkProvider:
             prices=all_prices,
             source=PriceSource.JITA_FUZZWORK,
             failed_ids=sorted(failed_ids),
+            retryable_ids=sorted(retryable_ids),
         )
 
     def _parse_response(self, data: dict, requested_ids: list[TypeID]) -> BatchPriceResult:
         """Parse Fuzzwork JSON response into BatchPriceResult."""
         prices = {}
         failed = []
+        if not isinstance(data, dict):
+            return BatchPriceResult(
+                source=PriceSource.JITA_FUZZWORK, failed_ids=list(requested_ids)
+            )
 
         for type_id in requested_ids:
-            type_id_str = str(type_id)
-
-            if type_id_str not in data:
-                failed.append(type_id)
-                continue
-
-            sell_data = data[type_id_str].get('sell', {})
-            buy_data = data[type_id_str].get('buy', {})
-            sell_price = sell_data.get('percentile')
-            buy_price = buy_data.get('percentile')
-
-            if sell_price is not None or buy_price is not None:
-                prices[type_id] = PriceResult.success_result(
+            try:
+                item = data[str(type_id)]
+                sell = item.get("sell", {}).get("percentile")
+                buy = item.get("buy", {}).get("percentile")
+                if sell is None and buy is None:
+                    raise ValueError("No buy/sell percentile price")
+                sell_price = float(sell or 0.0)
+                buy_price = float(buy or 0.0)
+                if not all(isfinite(price) and price >= 0 for price in (sell_price, buy_price)):
+                    raise ValueError("Invalid buy/sell percentile price")
+                result = PriceResult.success_result(
                     type_id=type_id,
-                    sell_price=float(sell_price or 0.0),
-                    buy_price=float(buy_price or 0.0),
+                    sell_price=sell_price,
+                    buy_price=buy_price,
                     source=PriceSource.JITA_FUZZWORK,
                 )
-            else:
+                prices[type_id] = result
+                if not result.success:
+                    failed.append(type_id)
+            except (KeyError, AttributeError, TypeError, ValueError) as error:
                 failed.append(type_id)
-                self._logger.warning(f"No buy/sell percentile price for type_id {type_id}")
+                self._logger.warning("Invalid Fuzzwork price for type_id %s: %s", type_id, error)
 
         return BatchPriceResult(
             prices=prices,
@@ -653,13 +687,13 @@ class FallbackPriceProvider:
 
         Note: if Provider A returns only a buy price (no sell) for a
         type_id, that result is stored but the id stays in remaining_ids.
-        Provider B may then overwrite it entirely.  This is intentional —
-        a buy-only result from an upstream API likely signals bad data,
-        and the next provider's sell price is more useful.
+        A later provider replaces it only with a result that has a sell
+        price; another buy-only result does not override the earlier
+        provider's buy price.
         """
         all_prices: dict[TypeID, PriceResult] = {}
         remaining_ids = set(type_ids)
-        batch_source: PriceSource | None = None
+        retryable_ids: set[TypeID] = set()
 
         for provider in self._providers:
             if not remaining_ids:
@@ -667,12 +701,12 @@ class FallbackPriceProvider:
 
             try:
                 result = provider.get_prices(list(remaining_ids))
-                if batch_source is None:
-                    # Report the source of the primary provider
-                    batch_source = result.source
+                retryable_ids.update(result.retryable_ids)
 
                 for type_id, price_result in result.prices.items():
                     if not price_result.has_sell_price and not price_result.has_buy_price:
+                        continue
+                    if not price_result.has_sell_price and type_id in all_prices:
                         continue
 
                     all_prices[type_id] = price_result
@@ -687,6 +721,7 @@ class FallbackPriceProvider:
 
             except Exception as e:
                 self._logger.warning(f"{provider.name} batch failed: {e}")
+                retryable_ids.update(remaining_ids)
                 continue
 
         failed_ids = list(remaining_ids)
@@ -696,8 +731,9 @@ class FallbackPriceProvider:
 
         return BatchPriceResult(
             prices=all_prices,
-            source=batch_source or PriceSource.JITA_DATABASE,
-            failed_ids=failed_ids
+            source=_batch_source(all_prices),
+            failed_ids=failed_ids,
+            retryable_ids=sorted(retryable_ids & remaining_ids),
         )
 
 
@@ -715,11 +751,9 @@ class JitaPriceService:
     Example usage:
         service = JitaPriceService.create_default()
 
-        # Single price
-        result = service.get_jita_price(34)  # Tritanium
-
-        # Batch prices
-        prices = service.get_jita_prices([34, 35, 36])
+        # One id or a list of ids
+        tritanium_sell = service.get_jita_prices(34).get_price()
+        result = service.get_jita_prices([34, 35, 36])
 
         # Fit cost analysis
         analysis = service.analyze_fit_cost(fit_df, local_cost=1_000_000)
@@ -751,28 +785,28 @@ class JitaPriceService:
         self._price_cache = price_cache if price_cache is not None else {}
 
     @classmethod
-    def create_default(cls, db_config=None, janice_api_key: Optional[str] = None) -> "JitaPriceService":
+    def create_default(
+        cls, db_config=None, janice_api_key: Optional[str] = None,
+        *, allow_api_fallback: bool = False, api_timeout: float = FuzzworkProvider.TIMEOUT,
+    ) -> "JitaPriceService":
         """
         Factory method to create service with default configuration.
 
         This is the recommended way to instantiate the service.
 
-        Jita prices are served exclusively from the backend-populated
-        ``jita_prices`` table via ``DatabasePriceProvider``. The live-API
-        providers (Fuzzwork, Janice) are intentionally NOT wired into the
-        default chain: Jita data is now produced by the backend pipeline,
-        and falling back to a live API in the request path reintroduced the
-        blocking network call (and per-chunk ``time.sleep``) this app no
-        longer wants. The provider classes remain available for explicit /
-        out-of-band use, and ``janice_api_key`` is accepted only for
-        backward-compatible call sites (it is ignored here).
+        Database prices take priority. Pricer opts into Fuzzwork fallback for
+        missing sell prices; ordinary page renders stay database-only.
+        ``api_timeout`` is the per-request Fuzzwork timeout in seconds.
+        ``janice_api_key`` is retained for compatibility and is unused.
         """
         logger = logging.getLogger(__name__)
 
-        # Provider chain: backend jita_prices DB cache only.
+        # Only explicit pricing requests opt into live lookups.
         providers = []
         if db_config:
             providers.append(DatabasePriceProvider(db_config, logger))
+        if allow_api_fallback:
+            providers.append(FuzzworkProvider(logger, timeout=api_timeout))
 
         jita_provider = FallbackPriceProvider(providers, logger)
 
@@ -785,28 +819,21 @@ class JitaPriceService:
             jita_provider=jita_provider,
             local_provider=local_provider,
             logger=logger,
-            price_cache=_SHARED_JITA_PRICE_CACHE,
+            price_cache=(
+                _PRICER_JITA_PRICE_CACHE if allow_api_fallback
+                else _SHARED_JITA_PRICE_CACHE
+            ),
         )
 
     # -------------------------------------------------------------------------
     # Public API
     # -------------------------------------------------------------------------
 
-    def get_jita_price(self, type_id: TypeID) -> PriceResult:
-        """
-        Get Jita price for a single item.
-
-        Uses cache if available, otherwise fetches from database.
-        """
-        cached_result = self._get_cached_result(type_id)
-        if cached_result is not None:
-            return cached_result
-
-        result = self._jita_provider.get_price(type_id)
-        self._cache_result(type_id, result)
-        return result
-
-    def get_jita_prices(self, type_ids: list[TypeID]) -> BatchPriceResult:
+    def get_jita_prices(self, type_ids: TypeID | list[TypeID]) -> BatchPriceResult:
+        """Get Jita prices for one type_id or a list of them."""
+        # Integral, not int: ids read from pandas arrive as numpy integers.
+        if isinstance(type_ids, Integral):
+            type_ids = [type_ids]
 
         # Dedupe first so large multibuy lists do not resend the same type IDs.
         unique_type_ids = list(dict.fromkeys(type_ids))
@@ -822,19 +849,21 @@ class JitaPriceService:
                 continue
             cached[type_id] = cached_result
 
-        # Fetch uncached. The Fuzzwork/Janice live-API providers are intentionally disabled since we now resolve on the backend. 
-        # The plumbing is maintained in case Jita prices are needed by a future feature. 
-        batch_source = PriceSource.JITA_DATABASE
+        # Fetch uncached items through the configured provider chain.
+        retryable_ids: list[TypeID] = []
         if uncached:
             result = self._jita_provider.get_prices(uncached)
-            batch_source = result.source
+            retryable_ids = result.retryable_ids
+            retryable = set(retryable_ids)
             for type_id, price_result in result.prices.items():
-                self._cache_result(type_id, price_result)
+                if type_id not in retryable:
+                    self._cache_result(type_id, price_result)
             cached.update(result.prices)
         return BatchPriceResult(
             prices=cached,
-            source=batch_source,
-            failed_ids=[tid for tid in unique_type_ids if tid not in cached or not cached[tid].success]
+            source=_batch_source(cached),
+            failed_ids=[tid for tid in unique_type_ids if tid not in cached or not cached[tid].success],
+            retryable_ids=retryable_ids,
         )
 
     def analyze_fit_cost(
@@ -994,6 +1023,8 @@ def get_price_service(
     db_alias: Optional[str] = None,
     janice_api_key: Optional[str] = None,
     market_key: Optional[str] = None,
+    *, allow_api_fallback: bool = False,
+    api_timeout: float = FuzzworkProvider.TIMEOUT,
 ) -> JitaPriceService:
     """
     Get or create a JitaPriceService instance.
@@ -1018,7 +1049,7 @@ def get_price_service(
         except (ImportError, Exception):
             resolved_market_key = resolved_db_alias
 
-    service_key = f"price_service_{resolved_market_key}"
+    service_key = f"price_service_{resolved_market_key}_{allow_api_fallback}"
 
     def _create_price_service() -> JitaPriceService:
         janice_key = janice_api_key
@@ -1032,7 +1063,9 @@ def get_price_service(
         db_config = DatabaseConfig(resolved_db_alias)
         return JitaPriceService.create_default(
             db_config=db_config,
-            janice_api_key=janice_key
+            janice_api_key=janice_key,
+            allow_api_fallback=allow_api_fallback,
+            api_timeout=api_timeout,
         )
 
     with _PRICE_SERVICE_LOCK:
