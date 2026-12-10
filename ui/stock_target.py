@@ -33,7 +33,7 @@ def stock_target_style(percentage: float | None) -> str:
     if band is None:
         return ""
     color = {"critical": "#991b1b", "understocked": "#9a3412",
-             "healthy": "#166534", "overstocked": "#9a3412"}[band]
+             "healthy": "#166534", "overstocked": "#1f0f7d"}[band]
     return f"background-color: {color}; color: #ffffff"
 
 
