@@ -147,6 +147,9 @@
     stock_critical_pct = 20
     stock_healthy_min_pct = 80
     stock_healthy_max_pct = 120
+    # Per-request timeout for the Fuzzwork fallback that prices items missing
+    # from jita_prices. The first failed request skips the remaining chunks.
+    fuzzwork_timeout_seconds = 5
 
 [build_costs]
     # Material breakdown shows this structure when no compare structure is selected

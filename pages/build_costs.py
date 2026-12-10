@@ -801,7 +801,7 @@ def main():
                 )
             )
         vale_price = get_market_repository().get_local_price(type_id)
-        jita_price = get_price_service().get_jita_price(type_id).sell_price
+        jita_price = get_price_service().get_jita_prices(type_id).get_price()
         if jita_price:
             jita_price = float(jita_price)
         if vale_price:
