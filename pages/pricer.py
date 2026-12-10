@@ -73,11 +73,14 @@ def round_columns(df: pd.DataFrame, columns: list[str]) -> pd.DataFrame:
 
 
 TARGET_COLUMNS = ["Target", "% of Target", "Stock Status"]
+# Read once per page run. tests/test_pricer_targets.py validates the committed
+# settings.toml, so a misordered band fails CI rather than this page.
+STOCK_BANDS = SettingsService().pricer_stock_bands
 
 
 def _target_column_config(language_code: str) -> dict:
     """Doctrine target and stock-as-percent-of-target columns, shared by both tables."""
-    critical, lower, upper = SettingsService().pricer_stock_bands
+    critical, lower, upper = STOCK_BANDS
     return {
         "Target": st.column_config.NumberColumn(
             translate_text(language_code, "pricer.column_target"),
@@ -635,7 +638,7 @@ def _render_items_table(result: PricerResult, market, sde_repo, language_code: s
     )
     df["Total Volume"] = df["Qty"] * df["Volume"]
     df["Stock Status"] = df["% of Target"].map(
-        lambda value: stock_target_label(value, language_code)
+        lambda value: stock_target_label(value, language_code, STOCK_BANDS)
     )
 
     show_jita = ss_get("pricer_show_jita", True)
@@ -688,7 +691,8 @@ def _render_items_table(result: PricerResult, market, sde_repo, language_code: s
 
     if show_targets:
         styled_df = style_stock_targets(
-            styled_df.style if isinstance(styled_df, pd.DataFrame) else styled_df
+            styled_df.style if isinstance(styled_df, pd.DataFrame) else styled_df,
+            STOCK_BANDS,
         )
 
     st.data_editor(
@@ -853,7 +857,7 @@ def _render_fit_availability_table(
     numeric_targets = ["Target", "% of Target"]
     df[numeric_targets] = df[numeric_targets].astype("float64")
     df["Stock Status"] = df["% of Target"].map(
-        lambda value: stock_target_label(value, language_code)
+        lambda value: stock_target_label(value, language_code, STOCK_BANDS)
     )
     # This table has no Jita columns, so it never offers the above-Jita filter.
     selected_filters = _render_row_filters(
@@ -874,7 +878,7 @@ def _render_fit_availability_table(
     )
 
     if show_targets:
-        styled = style_stock_targets(styled)
+        styled = style_stock_targets(styled, STOCK_BANDS)
 
     st.data_editor(
         styled,
