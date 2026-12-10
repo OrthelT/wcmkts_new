@@ -494,7 +494,16 @@ def test_target_keys_present_in_all_languages():
             assert key in table, f"missing {key} in {lang}"
 
 
-DEFAULT_BANDS = (20, 80, 120)
+def _bands(critical=20, lower=80, upper=120):
+    from ui.stock_target import StockBands
+
+    names = ["critical", "understocked", "healthy", "overstocked"]
+    return StockBands(critical, lower, upper,
+                      colors={n: f"color-{n}" for n in names},
+                      icons={n: f"icon-{n}" for n in names})
+
+
+DEFAULT_BANDS = _bands()
 
 
 @pytest.mark.parametrize("percentage,band", [
@@ -514,9 +523,7 @@ def test_stock_target_bands(percentage, band):
         assert stock_target_style(percentage, DEFAULT_BANDS) == ""
     else:
         assert stock_target_label(percentage, "en", DEFAULT_BANDS)
-        color = {"critical": "#991b1b", "understocked": "#9a3412",
-                 "healthy": "#166534", "overstocked": "#1f0f7d"}[band]
-        assert color in stock_target_style(percentage, DEFAULT_BANDS)
+        assert f"color-{band}" in stock_target_style(percentage, DEFAULT_BANDS)
 
 
 @pytest.mark.parametrize("highlight_doctrine", [True, False])
@@ -542,8 +549,9 @@ def test_pricer_target_cells_are_colored_and_keep_numeric_overstock(monkeypatch,
     # Exercise pandas' actual styling pipeline, including row highlighting.
     styled._compute()
     column = styled.data.columns.get_loc("% of Target")
-    assert ("background-color", "#1f0f7d") in styled.ctx[(0, column)]
-    assert ("background-color", "#166534") in styled.ctx[(1, column)]
+    colors = pricer.STOCK_BANDS.colors
+    assert ("background-color", colors["overstocked"]) in styled.ctx[(0, column)]
+    assert ("background-color", colors["healthy"]) in styled.ctx[(1, column)]
     assert "Stock Status" in editor.call_args.kwargs["disabled"]
     config = editor.call_args.kwargs["column_config"]["% of Target"]
     assert config["type_config"]["type"] == "number"
@@ -555,11 +563,11 @@ def test_stock_band_settings_drive_labels_and_help(monkeypatch):
     from ui.stock_target import stock_target_band
     import pages.pricer as pricer
 
-    assert stock_target_band(75, (10, 70, 130)) == "healthy"
-    assert stock_target_band(125, (10, 70, 130)) == "healthy"
-    monkeypatch.setattr(pricer, "STOCK_BANDS", (10, 70, 130))
+    assert stock_target_band(75, _bands(10, 70, 130)) == "healthy"
+    assert stock_target_band(125, _bands(10, 70, 130)) == "healthy"
+    monkeypatch.setattr(pricer, "STOCK_BANDS", _bands(10, 70, 130))
     help_text = pricer._target_column_config("en")["Stock Status"]["help"]
-    assert "70–130%" in help_text
+    assert "70–130%: icon-healthy" in help_text
 
 
 def _settings_service_with(settings: dict):
@@ -594,8 +602,8 @@ def test_stock_status_labels_available_in_all_languages():
     from ui.i18n import TRANSLATIONS, translate_text
 
     keys = [f"pricer.stock.{key}" for key in
-            ["status", "critical", "understocked", "healthy", "overstocked", "bands_help"]]
+            ["status", "critical", "understocked", "healthy", "overstocked"]]
     for language, translations in TRANSLATIONS.items():
         for key in keys:
             assert key in translations
-            assert translate_text(language, key, critical=20, lower=80, upper=120) != key
+            assert translate_text(language, key) != key

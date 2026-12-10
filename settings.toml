@@ -151,6 +151,20 @@
     # from jita_prices. The first failed request skips the remaining chunks.
     fuzzwork_timeout_seconds = 5
 
+# Stock as a percent of doctrine target. Each band has one cell colour and one
+# icon; the Pricer tables and the "Stock Status" help text read them from here.
+[pricer.stock_colors]
+    critical = "#991b1b"
+    understocked = "#9a3412"
+    healthy = "#166534"
+    overstocked = "#1f0f7d"
+
+[pricer.stock_icons]
+    critical = "🔴"
+    understocked = "🟠"
+    healthy = "🟢"
+    overstocked = "🟣"
+
 [build_costs]
     # Material breakdown shows this structure when no compare structure is selected
     # and it is among the results (4-HWWF - WinterCo. Construction Center).

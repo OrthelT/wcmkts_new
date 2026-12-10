@@ -1,25 +1,30 @@
 """Presentation of stock around its doctrine target, including overstock."""
 
+from dataclasses import dataclass
 from math import isfinite
 
 import pandas as pd
 
 from ui.i18n import translate_text
 
-# (critical cutoff, healthy min, healthy max) as percents of target; the page
-# reads them from settings.toml via SettingsService.pricer_stock_bands.
-StockBands = tuple[float, float, float]
-
 # The "% of Target" column shows two decimals. Classify the shown value so a
 # cell never reads "80.00%" while carrying the band below 80.
 _DISPLAY_DECIMALS = 2
 
-_BAND_COLORS = {
-    "critical": "#991b1b",
-    "understocked": "#9a3412",
-    "healthy": "#166534",
-    "overstocked": "#1f0f7d",
-}
+
+@dataclass(frozen=True)
+class StockBands:
+    """Stock bands as percents of target, with a colour and icon per band.
+
+    The page builds this from settings.toml ``[pricer]``; colours and icons are
+    keyed by band name: critical, understocked, healthy, overstocked.
+    """
+
+    critical: float
+    lower: float
+    upper: float
+    colors: dict[str, str]
+    icons: dict[str, str]
 
 
 def stock_target_band(percentage: float | None, bands: StockBands) -> str | None:
@@ -27,12 +32,11 @@ def stock_target_band(percentage: float | None, bands: StockBands) -> str | None
     if percentage is None or pd.isna(percentage) or not isfinite(percentage):
         return None
     percentage = round(percentage, _DISPLAY_DECIMALS)
-    critical, lower, upper = bands
-    if percentage < critical:
+    if percentage < bands.critical:
         return "critical"
-    if percentage < lower:
+    if percentage < bands.lower:
         return "understocked"
-    if percentage <= upper:
+    if percentage <= bands.upper:
         return "healthy"
     return "overstocked"
 
@@ -43,11 +47,20 @@ def stock_target_label(percentage: float | None, language_code: str, bands: Stoc
 
 
 def stock_target_style(percentage: float | None, bands: StockBands) -> str:
-    """Use explicit foreground/background pairs readable in either app theme."""
+    """White text on the band colour, readable in either app theme."""
     band = stock_target_band(percentage, bands)
     if band is None:
         return ""
-    return f"background-color: {_BAND_COLORS[band]}; color: #ffffff"
+    return f"background-color: {bands.colors[band]}; color: #ffffff"
+
+
+def stock_bands_help(bands: StockBands) -> str:
+    """Language-independent legend of band ranges and icons."""
+    c, lo, up, icon = f"{bands.critical:g}", f"{bands.lower:g}", f"{bands.upper:g}", bands.icons
+    return (
+        f"<{c}%: {icon['critical']} | {c}–<{lo}%: {icon['understocked']} | "
+        f"{lo}–{up}%: {icon['healthy']} | >{up}%: {icon['overstocked']}"
+    )
 
 
 def style_stock_targets(styled, bands: StockBands):

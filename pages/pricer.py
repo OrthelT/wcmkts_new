@@ -38,7 +38,12 @@ from ui.formatters import (
     get_image_url,
 )
 from ui.i18n import translate_text
-from ui.stock_target import stock_target_label, style_stock_targets
+from ui.stock_target import (
+    StockBands,
+    stock_bands_help,
+    stock_target_label,
+    style_stock_targets,
+)
 from ui.market_selector import render_market_selector
 
 logger = setup_logging(__name__, log_file="pricer.log")
@@ -75,12 +80,16 @@ def round_columns(df: pd.DataFrame, columns: list[str]) -> pd.DataFrame:
 TARGET_COLUMNS = ["Target", "% of Target", "Stock Status"]
 # Read once per page run. tests/test_pricer_targets.py validates the committed
 # settings.toml, so a misordered band fails CI rather than this page.
-STOCK_BANDS = SettingsService().pricer_stock_bands
+_settings = SettingsService()
+STOCK_BANDS = StockBands(
+    *_settings.pricer_stock_bands,
+    colors=_settings.pricer_stock_colors,
+    icons=_settings.pricer_stock_icons,
+)
 
 
 def _target_column_config(language_code: str) -> dict:
     """Doctrine target and stock-as-percent-of-target columns, shared by both tables."""
-    critical, lower, upper = STOCK_BANDS
     return {
         "Target": st.column_config.NumberColumn(
             translate_text(language_code, "pricer.column_target"),
@@ -95,10 +104,7 @@ def _target_column_config(language_code: str) -> dict:
         ),
         "Stock Status": st.column_config.TextColumn(
             translate_text(language_code, "pricer.stock.status"),
-            help=translate_text(
-                language_code, "pricer.stock.bands_help",
-                critical=f"{critical:g}", lower=f"{lower:g}", upper=f"{upper:g}",
-            ),
+            help=stock_bands_help(STOCK_BANDS),
         ),
     }
 
