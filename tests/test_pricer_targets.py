@@ -18,7 +18,6 @@ from domain.pricer import (
     PricerResult,
     SlotType,
 )
-from services.price_service import BatchPriceResult
 from services.pricer_service import PricerService, compute_fit_availability
 
 
@@ -200,7 +199,7 @@ def _build_service(doctrine_repo) -> PricerService:
         35: LocalPriceData(type_id=35, min_sell_price=9.0, total_sell_volume=700),
     }
     price_service = Mock()
-    price_service.get_jita_prices.return_value = BatchPriceResult()
+    price_service.get_jita_prices.return_value = {}
 
     return PricerService(
         sde_db, mkt_db, market_repo, price_service, doctrine_repo=doctrine_repo

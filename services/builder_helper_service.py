@@ -305,7 +305,7 @@ class BuilderHelperService:
         if not type_ids:
             return {}
 
-        price_map = self._price_service.get_jita_prices(type_ids).prices
+        price_map = self._price_service.get_jita_prices(type_ids)
         return {
             tid: result.sell_price
             for tid, result in price_map.items()

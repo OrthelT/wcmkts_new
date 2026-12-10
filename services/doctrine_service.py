@@ -530,8 +530,8 @@ class FitDataBuilder:
                     f"Fetching Jita prices for {len(remaining_ids)} items"
                 )
 
-                jita_result = self._price_service.get_jita_prices(remaining_ids)
-                for type_id, price_result in jita_result.prices.items():
+                jita_prices = self._price_service.get_jita_prices(remaining_ids)
+                for type_id, price_result in jita_prices.items():
                     if price_result.success and price_result.sell_price > 0:
                         mask = (self._raw_df["type_id"] == type_id) & self._raw_df[
                             "price"
@@ -1368,7 +1368,10 @@ class DoctrineService:
         if jita_price_map is None:
             all_type_ids = result.raw_df["type_id"].dropna().unique().tolist()
             all_type_ids = [int(t) for t in all_type_ids]
-            jita_price_map = self._price_service.get_jita_prices(all_type_ids).to_dict()
+            jita_prices = self._price_service.get_jita_prices(all_type_ids)
+            jita_price_map = {
+                tid: r.sell_price for tid, r in jita_prices.items() if r.has_sell_price
+            }
 
         for summary in result.summaries:
             fit_df = result.raw_df[result.raw_df["fit_id"] == summary.fit_id]

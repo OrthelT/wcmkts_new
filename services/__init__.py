@@ -17,7 +17,6 @@ from services.price_service import (
     get_price_service,
     # Domain models
     PriceResult,
-    BatchPriceResult,
     FitCostAnalysis,
     PriceSource,
     # Providers (for custom configuration)
@@ -132,7 +131,6 @@ __all__ = [
     "JitaPriceService",
     "get_price_service",
     "PriceResult",
-    "BatchPriceResult",
     "FitCostAnalysis",
     "PriceSource",
     "FuzzworkProvider",

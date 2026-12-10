@@ -582,7 +582,7 @@ class TestRequireJitaPrices:
 
     def _price_service(self, prices):
         ps = MagicMock()
-        ps.get_jita_prices.return_value.prices = prices
+        ps.get_jita_prices.return_value = prices
         return ps
 
     def test_total_outage_returns_none_and_surfaces_error(self):

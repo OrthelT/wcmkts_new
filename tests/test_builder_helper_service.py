@@ -10,13 +10,13 @@ from services.builder_helper_service import (
     _build_numeric_map,
     _compute_need,
 )
-from services.price_service import BatchPriceResult, PriceResult, PriceSource
+from services.price_service import PriceResult, PriceSource
 
 
 def _make_price_service(jita_sell_prices: dict[int, float]):
     """Build a price-service stub returning the supplied sell prices."""
     price_service = MagicMock()
-    prices = {
+    price_service.get_jita_prices.return_value = {
         tid: PriceResult.success_result(
             type_id=tid,
             sell_price=price,
@@ -24,11 +24,6 @@ def _make_price_service(jita_sell_prices: dict[int, float]):
         )
         for tid, price in jita_sell_prices.items()
     }
-    price_service.get_jita_prices.return_value = BatchPriceResult(
-        prices=prices,
-        source=PriceSource.JITA_DATABASE,
-        failed_ids=[],
-    )
     return price_service
 
 

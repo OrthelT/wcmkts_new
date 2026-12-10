@@ -101,7 +101,7 @@ def _require_jita_prices(price_service, type_ids: list[int]) -> dict | None:
         The ``{type_id: PriceResult}`` map, or ``None`` when no requested item
         has a usable Jita price (after logging and showing ``st.error``).
     """
-    jita_price_map = price_service.get_jita_prices(type_ids).prices
+    jita_price_map = price_service.get_jita_prices(type_ids)
     requested = [int(t) for t in dict.fromkeys(type_ids)]
     has_any_price = any(
         (pr := jita_price_map.get(tid)) is not None
