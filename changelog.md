@@ -1,6 +1,9 @@
 
 # WinterCo Markets Change Log 
 
+## Unreleased
+- pricer: removed the overstocked stock band. Stock at or above `[pricer] stock_healthy_min_pct` (default 80) percent of target is now Healthy, with no upper limit. Removed `stock_healthy_max_pct` and the `overstocked` colour and icon from settings.toml, and the Overstocked label from all 8 languages. % of Target still shows values above 100.
+
 ## 0.7.9
 - pricer: fetch missing Jita sell prices from Fuzzwork after the database lookup, with per-item caching. Other pages remain database-only. (kirilan)
 - pricer: show numeric stock percentages and explicit stock status, green at target, orange for understock, purple for overstock, and red for critical. Colors and stock band thresholds configurable in settings.toml. (kirilan) 

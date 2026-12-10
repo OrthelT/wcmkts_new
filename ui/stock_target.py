@@ -1,4 +1,4 @@
-"""Presentation of stock around its doctrine target, including overstock."""
+"""Presentation of stock as a percent of its doctrine target."""
 
 from dataclasses import dataclass
 from math import isfinite
@@ -17,12 +17,12 @@ class StockBands:
     """Stock bands as percents of target, with a colour and icon per band.
 
     The page builds this from settings.toml ``[pricer]``; colours and icons are
-    keyed by band name: critical, understocked, healthy, overstocked.
+    keyed by band name: critical, understocked, healthy. ``healthy`` has no
+    upper limit: stock above target is healthy.
     """
 
     critical: float
     lower: float
-    upper: float
     colors: dict[str, str]
     icons: dict[str, str]
 
@@ -36,9 +36,7 @@ def stock_target_band(percentage: float | None, bands: StockBands) -> str | None
         return "critical"
     if percentage < bands.lower:
         return "understocked"
-    if percentage <= bands.upper:
-        return "healthy"
-    return "overstocked"
+    return "healthy"
 
 
 def stock_target_label(percentage: float | None, language_code: str, bands: StockBands) -> str:
@@ -56,10 +54,10 @@ def stock_target_style(percentage: float | None, bands: StockBands) -> str:
 
 def stock_bands_help(bands: StockBands) -> str:
     """Language-independent legend of band ranges and icons."""
-    c, lo, up, icon = f"{bands.critical:g}", f"{bands.lower:g}", f"{bands.upper:g}", bands.icons
+    c, lo, icon = f"{bands.critical:g}", f"{bands.lower:g}", bands.icons
     return (
         f"<{c}%: {icon['critical']} | {c}–<{lo}%: {icon['understocked']} | "
-        f"{lo}–{up}%: {icon['healthy']} | >{up}%: {icon['overstocked']}"
+        f"≥{lo}%: {icon['healthy']}"
     )
 
 

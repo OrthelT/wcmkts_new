@@ -146,7 +146,6 @@
     above_jita_pct = 120
     stock_critical_pct = 20
     stock_healthy_min_pct = 80
-    stock_healthy_max_pct = 120
     # Per-request timeout for the Fuzzwork fallback that prices items missing
     # from jita_prices. The first failed request skips the remaining chunks.
     fuzzwork_timeout_seconds = 5
@@ -157,13 +156,11 @@
     critical = "#991b1b"
     understocked = "#9a3412"
     healthy = "#166534"
-    overstocked = "#1f0f7d"
 
 [pricer.stock_icons]
     critical = "🔴"
     understocked = "🟠"
     healthy = "🟢"
-    overstocked = "🟣"
 
 [build_costs]
     # Material breakdown shows this structure when no compare structure is selected

@@ -493,11 +493,11 @@ def test_target_keys_present_in_all_languages():
             assert key in table, f"missing {key} in {lang}"
 
 
-def _bands(critical=20, lower=80, upper=120):
+def _bands(critical=20, lower=80):
     from ui.stock_target import StockBands
 
-    names = ["critical", "understocked", "healthy", "overstocked"]
-    return StockBands(critical, lower, upper,
+    names = ["critical", "understocked", "healthy"]
+    return StockBands(critical, lower,
                       colors={n: f"color-{n}" for n in names},
                       icons={n: f"icon-{n}" for n in names})
 
@@ -508,10 +508,10 @@ DEFAULT_BANDS = _bands()
 @pytest.mark.parametrize("percentage,band", [
     (0, "critical"), (19.99, "critical"), (20, "understocked"),
     (51, "understocked"), (79.99, "understocked"), (80, "healthy"),
-    (100, "healthy"), (120, "healthy"), (120.01, "overstocked"),
-    (150, "overstocked"), (None, None), (float("nan"), None),
+    (100, "healthy"), (120.01, "healthy"), (150, "healthy"),
+    (None, None), (float("nan"), None),
     # Values that display as a band edge at two decimals take that edge's band.
-    (19.997, "understocked"), (79.996, "healthy"), (120.004, "healthy"),
+    (19.997, "understocked"), (79.996, "healthy"),
 ])
 def test_stock_target_bands(percentage, band):
     from ui.stock_target import stock_target_band, stock_target_label, stock_target_style
@@ -526,7 +526,7 @@ def test_stock_target_bands(percentage, band):
 
 
 @pytest.mark.parametrize("highlight_doctrine", [True, False])
-def test_pricer_target_cells_are_colored_and_keep_numeric_overstock(monkeypatch, highlight_doctrine):
+def test_pricer_target_cells_are_colored_and_keep_pct_above_100(monkeypatch, highlight_doctrine):
     from types import SimpleNamespace
     import pages.pricer as pricer
 
@@ -538,19 +538,19 @@ def test_pricer_target_cells_are_colored_and_keep_numeric_overstock(monkeypatch,
     monkeypatch.setattr(pricer.st, "data_editor", editor)
     result = PricerResult(items=[
         _make_item(type_id=1, local_sell_volume=150, target_qty=100),
-        _make_item(type_id=2, local_sell_volume=80, target_qty=100),
+        _make_item(type_id=2, local_sell_volume=50, target_qty=100),
         _make_item(type_id=3, has_local_data=False, target_qty=100),
     ])
     pricer._render_items_table(result, SimpleNamespace(short_name="4H"), None, "en")
     styled = editor.call_args.args[0]
     assert styled.data["% of Target"].iloc[0] == 150
-    assert styled.data["Stock Status"].tolist() == ["Overstocked", "Healthy", ""]
+    assert styled.data["Stock Status"].tolist() == ["Healthy", "Understocked", ""]
     # Exercise pandas' actual styling pipeline, including row highlighting.
     styled._compute()
     column = styled.data.columns.get_loc("% of Target")
     colors = pricer.STOCK_BANDS.colors
-    assert ("background-color", colors["overstocked"]) in styled.ctx[(0, column)]
-    assert ("background-color", colors["healthy"]) in styled.ctx[(1, column)]
+    assert ("background-color", colors["healthy"]) in styled.ctx[(0, column)]
+    assert ("background-color", colors["understocked"]) in styled.ctx[(1, column)]
     assert "Stock Status" in editor.call_args.kwargs["disabled"]
     config = editor.call_args.kwargs["column_config"]["% of Target"]
     assert config["type_config"]["type"] == "number"
@@ -562,11 +562,11 @@ def test_stock_band_settings_drive_labels_and_help(monkeypatch):
     from ui.stock_target import stock_target_band
     import pages.pricer as pricer
 
-    assert stock_target_band(75, _bands(10, 70, 130)) == "healthy"
-    assert stock_target_band(125, _bands(10, 70, 130)) == "healthy"
-    monkeypatch.setattr(pricer, "STOCK_BANDS", _bands(10, 70, 130))
+    assert stock_target_band(75, _bands(10, 70)) == "healthy"
+    assert stock_target_band(65, _bands(10, 70)) == "understocked"
+    monkeypatch.setattr(pricer, "STOCK_BANDS", _bands(10, 70))
     help_text = pricer._target_column_config("en")["Stock Status"]["help"]
-    assert "70–130%: icon-healthy" in help_text
+    assert help_text == "<10%: icon-critical | 10–<70%: icon-understocked | ≥70%: icon-healthy"
 
 
 def _settings_service_with(settings: dict):
@@ -586,13 +586,17 @@ def test_committed_settings_have_valid_stock_bands():
     settings_path = Path(__file__).resolve().parent.parent / "settings.toml"
     with open(settings_path, "rb") as f:
         settings = tomllib.load(f)
-    critical, lower, upper = _settings_service_with(settings).pricer_stock_bands
-    assert 0 <= critical < lower <= upper
+    service = _settings_service_with(settings)
+    critical, lower = service.pricer_stock_bands
+    assert 0 <= critical < lower
+    # Colours and icons are looked up by band name; a missing or extra key is a config error.
+    bands = {"critical", "understocked", "healthy"}
+    assert set(service.pricer_stock_colors) == bands
+    assert set(service.pricer_stock_icons) == bands
 
 
 def test_misordered_stock_bands_are_rejected():
-    settings = {"pricer": {"stock_critical_pct": 20, "stock_healthy_min_pct": 130,
-                           "stock_healthy_max_pct": 120}}
+    settings = {"pricer": {"stock_critical_pct": 80, "stock_healthy_min_pct": 20}}
     with pytest.raises(ValueError):
         _settings_service_with(settings).pricer_stock_bands
 
@@ -601,7 +605,7 @@ def test_stock_status_labels_available_in_all_languages():
     from ui.i18n import TRANSLATIONS, translate_text
 
     keys = [f"pricer.stock.{key}" for key in
-            ["status", "critical", "understocked", "healthy", "overstocked"]]
+            ["status", "critical", "understocked", "healthy"]]
     for language, translations in TRANSLATIONS.items():
         for key in keys:
             assert key in translations
