@@ -38,6 +38,12 @@ from ui.formatters import (
     get_image_url,
 )
 from ui.i18n import translate_text
+from ui.stock_target import (
+    StockBands,
+    stock_bands_help,
+    stock_target_label,
+    style_stock_targets,
+)
 from ui.market_selector import render_market_selector
 
 logger = setup_logging(__name__, log_file="pricer.log")
@@ -71,7 +77,15 @@ def round_columns(df: pd.DataFrame, columns: list[str]) -> pd.DataFrame:
 # =============================================================================
 
 
-TARGET_COLUMNS = ["Target", "% of Target"]
+TARGET_COLUMNS = ["Target", "% of Target", "Stock Status"]
+# Read once per page run. tests/test_pricer_targets.py validates the committed
+# settings.toml, so a misordered band fails CI rather than this page.
+_settings = SettingsService()
+STOCK_BANDS = StockBands(
+    *_settings.pricer_stock_bands,
+    colors=_settings.pricer_stock_colors,
+    icons=_settings.pricer_stock_icons,
+)
 
 
 def _target_column_config(language_code: str) -> dict:
@@ -82,13 +96,15 @@ def _target_column_config(language_code: str) -> dict:
             help=translate_text(language_code, "pricer.column_target_help"),
             format="localized",
         ),
-        "% of Target": st.column_config.ProgressColumn(
+        "% of Target": st.column_config.NumberColumn(
             translate_text(language_code, "pricer.column_pct_of_target"),
             help=translate_text(language_code, "pricer.column_pct_of_target_help"),
             min_value=0,
-            max_value=100,
-            format="%d%%",
-            color="auto",
+            format="%.2f%%",
+        ),
+        "Stock Status": st.column_config.TextColumn(
+            translate_text(language_code, "pricer.stock.status"),
+            help=stock_bands_help(STOCK_BANDS),
         ),
     }
 
@@ -627,6 +643,9 @@ def _render_items_table(result: PricerResult, market, sde_repo, language_code: s
         english_name_column="Item_en",
     )
     df["Total Volume"] = df["Qty"] * df["Volume"]
+    df["Stock Status"] = df["% of Target"].map(
+        lambda value: stock_target_label(value, language_code, STOCK_BANDS)
+    )
 
     show_jita = ss_get("pricer_show_jita", True)
     show_stock = ss_get("pricer_show_stock_metrics", True)
@@ -676,8 +695,15 @@ def _render_items_table(result: PricerResult, market, sde_repo, language_code: s
     elif show_stock and "Days of Stock" in df.columns:
         styled_df = styled_df.style.map(highlight_low_stock, subset=["Days of Stock"])
 
+    if show_targets:
+        styled_df = style_stock_targets(
+            styled_df.style if isinstance(styled_df, pd.DataFrame) else styled_df,
+            STOCK_BANDS,
+        )
+
     st.data_editor(
         styled_df,
+        disabled=TARGET_COLUMNS,
         hide_index=True,
         column_config=get_pricer_column_config(market.short_name, language_code),
         width="stretch",
@@ -834,7 +860,11 @@ def _render_fit_availability_table(
         )
     df = pd.DataFrame(rows)
     # A column of only None would be object dtype; keep both numeric.
-    df[TARGET_COLUMNS] = df[TARGET_COLUMNS].astype("float64")
+    numeric_targets = ["Target", "% of Target"]
+    df[numeric_targets] = df[numeric_targets].astype("float64")
+    df["Stock Status"] = df["% of Target"].map(
+        lambda value: stock_target_label(value, language_code, STOCK_BANDS)
+    )
     # This table has no Jita columns, so it never offers the above-Jita filter.
     selected_filters = _render_row_filters(
         language_code, show_targets=show_targets, show_jita=False
@@ -853,8 +883,12 @@ def _render_fit_availability_table(
         _highlight_fit_row, axis=1, fits_available=summary.fits_available
     )
 
+    if show_targets:
+        styled = style_stock_targets(styled, STOCK_BANDS)
+
     st.data_editor(
         styled,
+        disabled=TARGET_COLUMNS,
         hide_index=True,
         column_config=_fit_availability_column_config(language_code, market.short_name),
         width="stretch",

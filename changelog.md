@@ -2,6 +2,7 @@
 # WinterCo Markets Change Log 
 
 ## Unreleased
+- pricer: show numeric stock percentages and explicit stock status, with green at 80–120% of target, orange for understock/overstock, and red below 20%. Unknown values stay blank; percentages above 100% remain visible.
 - pricer: fetch missing Jita sell prices from Fuzzwork after the database lookup, with per-item caching. Other pages remain database-only.
   - Fuzzwork requests time out after `[pricer] fuzzwork_timeout_seconds` (default 5), and the first failed request skips the remaining chunks. Network failures are not cached, so the next submission tries again.
   - Items with no market group skip the Jita lookup.
