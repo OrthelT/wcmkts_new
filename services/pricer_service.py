@@ -432,7 +432,7 @@ class PricerService:
             type_ids if market_type_ids is None
             else [tid for tid in type_ids if tid in market_type_ids]
         )
-        jita_prices = self._price_service.get_jita_prices(jita_type_ids).prices
+        jita_prices = self._price_service.get_jita_prices(jita_type_ids)
         local_prices = self._market_repo.get_local_prices(type_ids)
 
         # Step 5: Fetch market stats (avg volume, days remaining)
