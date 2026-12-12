@@ -51,6 +51,7 @@ HIT_LIST_COLUMNS = [
     "need_max",
     "ships",
     "fit_count",
+    "is_buildable",
 ]
 
 FIT_DOCTRINE_LABEL_COLUMNS = ["fit_id", "doctrine_id", "doctrine_label"]
@@ -86,11 +87,14 @@ class HitList:
             (FIT_REQUIREMENT_COLUMNS).
         sales_known: False when 30-day sales could not be read. The coverage
             columns (days_remaining, need_coverage) are then empty, not zero.
+        buildable_known: False when the SDE ``is_buildable`` flags could not
+            be read. The is_buildable column is then empty, not False.
     """
 
     items: pd.DataFrame
     fits: pd.DataFrame
     sales_known: bool
+    buildable_known: bool
 
 
 # =============================================================================
@@ -132,6 +136,7 @@ def build_hit_list(
     stock_by_type: dict[int, int],
     avg_daily_by_type: dict[int, float] | None,
     coverage_days: int,
+    buildable_by_type: dict[int, bool] | None = None,
 ) -> pd.DataFrame:
     """Collapse fit requirements to one row per item with both shortfalls.
 
@@ -146,6 +151,8 @@ def build_hit_list(
     An item absent from ``stock_by_type`` has no sell orders: stock 0.
     ``avg_daily_by_type=None`` means sales are unknown: ``days_remaining`` and
     ``need_coverage`` are empty and ``need_max`` equals ``need_target``.
+    ``is_buildable`` is empty for an item absent from ``buildable_by_type``,
+    and for every item when it is None.
     """
     if requirements.empty:
         return pd.DataFrame(columns=HIT_LIST_COLUMNS)
@@ -183,6 +190,8 @@ def build_hit_list(
         wanted = np.ceil((avg_daily * coverage_days).round(6))
         items["need_coverage"] = (wanted - stock).clip(lower=0).astype("Int64")
         items["need_max"] = items[["need_target", "need_coverage"]].max(axis=1).astype("Int64")
+
+    items["is_buildable"] = items["type_id"].map(buildable_by_type or {}).astype("boolean")
 
     items = items.sort_values(
         ["target_pct", "need_max"], ascending=[True, False], na_position="last", kind="stable"
@@ -242,7 +251,8 @@ class HitListService:
         Args:
             doctrine_repo: DoctrineRepository for the active hub.
             market_repo: MarketRepository for the active hub.
-            sde_repo: Optional SDERepository for localized item names.
+            sde_repo: Optional SDERepository for localized item names and
+                the ``is_buildable`` flags.
             equivalents_service: Optional ModuleEquivalentsService. When given,
                 an item's stock includes its equivalent modules.
         """
@@ -293,19 +303,27 @@ class HitListService:
             HitListUnavailable: local stock could not be read.
         """
         if requirements.empty:
-            return HitList(pd.DataFrame(columns=HIT_LIST_COLUMNS), requirements, True)
+            return HitList(pd.DataFrame(columns=HIT_LIST_COLUMNS), requirements, True, True)
 
         type_ids = sorted(requirements["type_id"].unique().tolist())
         stock_by_type = self._get_stock(type_ids)
         avg_daily_by_type = self._get_avg_daily(type_ids)
+        buildable_by_type = self._get_buildable_flags()
 
         if fit_ids is not None:
             requirements = requirements[requirements["fit_id"].isin(fit_ids)]
 
-        items = build_hit_list(requirements, stock_by_type, avg_daily_by_type, coverage_days)
+        items = build_hit_list(
+            requirements, stock_by_type, avg_daily_by_type, coverage_days, buildable_by_type
+        )
         if self._sde_repo is not None:
             items = apply_localized_type_names(items, self._sde_repo, language_code, logger)
-        return HitList(items, requirements.reset_index(drop=True), avg_daily_by_type is not None)
+        return HitList(
+            items,
+            requirements.reset_index(drop=True),
+            sales_known=avg_daily_by_type is not None,
+            buildable_known=buildable_by_type is not None,
+        )
 
     def _get_stock(self, type_ids: list[int]) -> dict[int, int]:
         """Units on sell orders per type_id, including equivalent modules."""
@@ -342,6 +360,20 @@ class HitListService:
         return dict(
             zip(metrics["type_id"].astype(int), metrics["avg_volume_30d"].astype(float))
         )
+
+    def _get_buildable_flags(self) -> dict[int, bool] | None:
+        """SDE ``is_buildable`` per type_id, or None when unavailable."""
+        if self._sde_repo is None:
+            return None
+        try:
+            flags = self._sde_repo.get_buildable_flags()
+        except Exception as e:
+            logger.error(f"is_buildable flags unavailable: buildable filter hidden: {e}")
+            return None
+        if not flags:
+            logger.error("SDE returned no is_buildable flags: buildable filter hidden")
+            return None
+        return flags
 
 
 # =============================================================================

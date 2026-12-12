@@ -6,6 +6,7 @@
   - With a doctrine or fit selected, Target is the largest (qty per fit × fit target) among those fits, not among all fits.
   - Stock includes equivalent modules when `[module_strategy] use_equivalent` is on.
   - If 30-day sales cannot be read, the days-of-cover columns are hidden behind a warning instead of showing zero.
+  - Source filter (All / Buildable / Faction/Meta), read from the SDE `is_buildable` flag. Buildable lists items to start industry jobs for; Faction/Meta lists items that cannot be built (faction, deadspace, named meta items, boosters, ice products). If the flag cannot be read, the filter is hidden behind a warning.
 - pricer: removed the overstocked stock band. Stock at or above `[pricer] stock_healthy_min_pct` (default 80) percent of target is now Healthy, with no upper limit. Removed `stock_healthy_max_pct` and the `overstocked` colour and icon from settings.toml, and the Overstocked label from all 8 languages. % of Target still shows values above 100.
 
 ## 0.7.9

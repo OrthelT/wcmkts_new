@@ -808,6 +808,19 @@ TRANSLATIONS: Final[dict[str, dict[str, str]]] = {
         "hit_list.show_target": "Below target",
         "hit_list.show_coverage": "Under {days} days",
         "hit_list.show_all": "All items",
+        "hit_list.filter_source": "Source",
+        "hit_list.filter_source_help": (
+            "Buildable: items with a manufacturing blueprint. "
+            "Faction/Meta: items that cannot be built, such as faction, deadspace, "
+            "and named meta items."
+        ),
+        "hit_list.source_all": "All",
+        "hit_list.source_buildable": "Buildable",
+        "hit_list.source_faction_meta": "Faction/Meta",
+        "hit_list.buildable_unavailable": (
+            "Buildable flags are unavailable, so the Buildable / Faction/Meta "
+            "filter is hidden."
+        ),
         "hit_list.filter_categories": "Categories",
         "hit_list.metric_items": "Doctrine items",
         "hit_list.metric_items_help": (

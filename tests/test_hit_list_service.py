@@ -188,6 +188,21 @@ class TestBuildHitList:
         assert list(items["type_id"]) == [EXTENDER, DRAKE, DCU, HURRICANE, PASTE]
         assert list(items.columns) == HIT_LIST_COLUMNS
 
+    def test_buildable_flag_comes_from_the_given_flags(self):
+        flags = {HURRICANE: True, DCU: True, PASTE: False}
+
+        items = _by_type(build_hit_list(_requirements(), {}, {}, 14, flags))
+
+        assert bool(items.loc[HURRICANE, "is_buildable"]) is True
+        assert bool(items.loc[PASTE, "is_buildable"]) is False
+        # A type the SDE has no flag for is unknown, not "not buildable".
+        assert pd.isna(items.loc[EXTENDER, "is_buildable"])
+
+    def test_unknown_buildable_flags_leave_the_column_empty(self):
+        items = build_hit_list(_requirements(), {}, {}, 14, None)
+
+        assert items["is_buildable"].isna().all()
+
     def test_empty_requirements_return_empty_frame_with_columns(self):
         items = build_hit_list(_requirements().iloc[0:0], {}, {}, 14)
 
@@ -390,8 +405,50 @@ class TestHitListService:
 
         assert _by_type(hit_list.items).loc[DCU, "stock"] == 40
 
+    def test_buildable_flags_read_from_the_sde(self):
+        sde_repo = MagicMock()
+        sde_repo.get_buildable_flags.return_value = {DCU: True, PASTE: False}
+        service, _, _ = _make_service(sde_repo=sde_repo)
+
+        hit_list = service.get_hit_list(service.get_fit_requirements(), 14)
+        items = _by_type(hit_list.items)
+
+        assert hit_list.buildable_known is True
+        assert bool(items.loc[DCU, "is_buildable"]) is True
+        assert bool(items.loc[PASTE, "is_buildable"]) is False
+
+    @pytest.mark.parametrize(
+        "configure",
+        [
+            lambda repo: setattr(
+                repo.get_buildable_flags, "side_effect", RuntimeError("no such column")
+            ),
+            lambda repo: setattr(repo.get_buildable_flags, "return_value", {}),
+        ],
+        ids=["read fails", "no flags returned"],
+    )
+    def test_unavailable_buildable_flags_are_flagged_and_left_empty(self, configure):
+        sde_repo = MagicMock()
+        configure(sde_repo)
+        service, _, _ = _make_service(sde_repo=sde_repo)
+
+        hit_list = service.get_hit_list(service.get_fit_requirements(), 14)
+
+        assert hit_list.buildable_known is False
+        assert hit_list.items["is_buildable"].isna().all()
+        # The rest of the hit list is unaffected.
+        assert _by_type(hit_list.items).loc[DCU, "need_target"] == 60
+
+    def test_no_sde_repository_means_buildable_flags_are_unknown(self):
+        service, _, _ = _make_service()
+
+        hit_list = service.get_hit_list(service.get_fit_requirements(), 14)
+
+        assert hit_list.buildable_known is False
+
     def test_localized_names_applied_to_items(self):
         sde_repo = MagicMock()
+        sde_repo.get_buildable_flags.return_value = {}
         with patch(
             "services.type_name_localization.get_localized_name_map",
             return_value={DCU: "损伤控制 II"},
@@ -534,6 +591,20 @@ class TestPageHelpers:
         assert filter_items(page_items, [], "(").empty
         assert len(filter_items(page_items, [], "")) == len(page_items)
 
+    def test_source_filter_splits_buildable_from_faction_meta(self):
+        from pages.hit_list import filter_items
+
+        # The Drake has no flag: it is in neither group.
+        flags = {HURRICANE: True, DCU: True, EXTENDER: True, PASTE: False}
+        items = build_hit_list(_requirements(), {}, {}, 14, flags)
+
+        def kept(source):
+            return set(filter_items(items, [], "", source)["type_id"])
+
+        assert kept("buildable") == {HURRICANE, DCU, EXTENDER}
+        assert kept("faction_meta") == {PASTE}
+        assert kept("all") == {HURRICANE, DRAKE, DCU, EXTENDER, PASTE}
+
     def test_show_filter_keeps_rows_with_the_chosen_need(self, page_items):
         from pages.hit_list import apply_show_filter
 
@@ -583,7 +654,7 @@ class TestPageHelpers:
         import re
         from pathlib import Path
 
-        from pages.hit_list import BASIS_COLUMNS, SHOW_COLUMNS
+        from pages.hit_list import BASIS_COLUMNS, SHOW_COLUMNS, SOURCE_FLAGS
         from ui.i18n import TRANSLATIONS
 
         root = Path(__file__).resolve().parent.parent
@@ -595,6 +666,7 @@ class TestPageHelpers:
         # Keys the page builds with f-strings.
         keys |= {f"hit_list.basis_{basis}" for basis in BASIS_COLUMNS}
         keys |= {f"hit_list.show_{show}" for show in (*SHOW_COLUMNS, "all")}
+        keys |= {f"hit_list.source_{source}" for source in ("all", *SOURCE_FLAGS)}
         keys |= {"hit_list.shopping_scope_selected", "hit_list.shopping_scope_all"}
         for metric in ("items", "below_target", "under_coverage", "out_of_stock"):
             keys |= {f"hit_list.metric_{metric}", f"hit_list.metric_{metric}_help"}

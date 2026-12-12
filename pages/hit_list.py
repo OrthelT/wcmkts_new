@@ -45,6 +45,8 @@ COVERAGE_DAY_OPTIONS, DEFAULT_COVERAGE_DAYS = _settings.hit_list_coverage_days
 BASIS_COLUMNS = {"max": "need_max", "target": "need_target", "coverage": "need_coverage"}
 # "Show" filter -> the need column that must be above zero. "all" keeps every row.
 SHOW_COLUMNS = {"needs": "need_max", "target": "need_target", "coverage": "need_coverage"}
+# "Source" filter -> the is_buildable value it keeps. "all" keeps every row.
+SOURCE_FLAGS = {"buildable": True, "faction_meta": False}
 
 TABLE_COLUMNS = [
     "icon",
@@ -87,8 +89,15 @@ EXPORT_CSV_COLUMNS = [
 # Pure helpers
 # =============================================================================
 
-def filter_items(items: pd.DataFrame, categories: list[str], search_text: str) -> pd.DataFrame:
-    """Keep items in the chosen categories whose name contains the search text."""
+def filter_items(items: pd.DataFrame, categories: list[str], search_text: str,
+                 source: str = "all") -> pd.DataFrame:
+    """Keep items of the chosen categories and source whose name contains the search text.
+
+    An item with no is_buildable flag is in neither source: only "all" keeps it.
+    """
+    buildable = SOURCE_FLAGS.get(source)
+    if buildable is not None:
+        items = items[items["is_buildable"].eq(buildable).fillna(False)]
     if categories:
         items = items[items["category_name"].isin(categories)]
     if search_text:
@@ -348,8 +357,11 @@ def main():
     with st.container(border=True):
         fit_ids, search_text = _render_scope_filters(requirements, fit_doctrines, lang)
 
-        col_days, col_show, col_categories = st.columns([1.5, 4.2, 5])
-        coverage_days = col_days.segmented_control(
+        # A wrapping row: each control keeps its own width and moves to the next
+        # line when the row is full. "Show" and "Source" depend on the hit
+        # list, so they are rendered later into the slots reserved here.
+        controls = st.container(horizontal=True)
+        coverage_days = controls.segmented_control(
             translate_text(lang, "hit_list.filter_coverage_days"),
             options=list(COVERAGE_DAY_OPTIONS),
             default=DEFAULT_COVERAGE_DAYS,
@@ -361,7 +373,9 @@ def main():
         scoped = requirements if fit_ids is None else (
             requirements[requirements["fit_id"].isin(fit_ids)]
         )
-        categories = col_categories.pills(
+        slot_show = controls.container(width="content")
+        slot_source = controls.container(width="content")
+        categories = controls.pills(
             translate_text(lang, "hit_list.filter_categories"),
             options=sorted(scoped["category_name"].dropna().unique()),
             selection_mode="multi",
@@ -383,7 +397,7 @@ def main():
 
     # The "Show" filter is offered only for needs that are known.
     show_options = [key for key in (*SHOW_COLUMNS, "all") if sales_known or key != "coverage"]
-    show = col_show.segmented_control(
+    show = slot_show.segmented_control(
         translate_text(lang, "hit_list.filter_show"),
         options=show_options,
         default="needs",
@@ -392,10 +406,25 @@ def main():
         key="hit_list_show",
     )
 
+    # Offered only when the SDE flags were read: an unknown flag is not "not buildable".
+    source = "all"
+    if hit_list.buildable_known:
+        source = slot_source.segmented_control(
+            translate_text(lang, "hit_list.filter_source"),
+            options=["all", *SOURCE_FLAGS],
+            default="all",
+            required=True,
+            format_func=lambda key: translate_text(lang, f"hit_list.source_{key}"),
+            help=translate_text(lang, "hit_list.filter_source_help"),
+            key="hit_list_source",
+        )
+    else:
+        st.warning(translate_text(lang, "hit_list.buildable_unavailable"))
+
     # -----------------------------------------------------------------------
     # Metrics, table, shopping list
     # -----------------------------------------------------------------------
-    items = filter_items(hit_list.items, categories, search_text)
+    items = filter_items(hit_list.items, categories, search_text, source)
     _render_metrics(items, sales_known, days, lang)
 
     view = apply_show_filter(items, show).reset_index(drop=True)
