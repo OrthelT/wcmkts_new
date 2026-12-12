@@ -81,6 +81,11 @@ from services.builder_helper_service import (
     get_builder_helper_service,
 )
 
+from services.hit_list_service import (
+    HitListService,
+    get_hit_list_service,
+)
+
 from services.selection_service import (
     # Main service
     SelectionService,
@@ -191,6 +196,9 @@ __all__ = [
     # Builder Helper Service
     "BuilderHelperService",
     "get_builder_helper_service",
+    # Hit List Service
+    "HitListService",
+    "get_hit_list_service",
     # Admin Services
     "AdminService",
     "get_admin_service",

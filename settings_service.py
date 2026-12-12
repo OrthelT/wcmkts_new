@@ -148,6 +148,19 @@ class SettingsService:
         return float(self.settings.get("pricer", {}).get("fuzzwork_timeout_seconds", 5))
 
     @property
+    def hit_list_coverage_days(self) -> tuple[tuple[int, ...], int]:
+        """Hit List coverage-day options and the default option (``[hit_list]``)."""
+        config = self.settings.get("hit_list", {})
+        options = tuple(int(days) for days in config.get("coverage_day_options", [7, 14, 30]))
+        default = int(config.get("default_coverage_days", 14))
+        if not options or min(options) <= 0 or default not in options:
+            raise ValueError(
+                "[hit_list] coverage_day_options must be positive and include "
+                "default_coverage_days"
+            )
+        return options, default
+
+    @property
     def default_material_structure_id(self) -> int | None:
         value = self.settings.get("build_costs", {}).get("default_material_structure_id")
         return int(value) if value is not None else None

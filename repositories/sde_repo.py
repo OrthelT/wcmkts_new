@@ -216,6 +216,20 @@ def _get_faction_type_ids_impl(engine) -> set[int]:
     return set(df["typeID"].tolist())
 
 
+def _get_buildable_flags_impl(repo: BaseRepository) -> dict[int, bool]:
+    """Fetch ``is_buildable`` per type ID from sdetypes via repo.read_df().
+
+    A type with a NULL flag is left out. A failed read raises, so the cached
+    wrapper does not store an empty result for the life of the process.
+    """
+    df = repo.read_df(
+        text("SELECT typeID, is_buildable FROM sdetypes WHERE is_buildable IS NOT NULL")
+    )
+    return dict(
+        zip(df["typeID"].astype(int).tolist(), df["is_buildable"].astype(bool).tolist())
+    )
+
+
 def _get_localized_name_impl(engine, type_id: int, language: str) -> Optional[str]:
     """Look up a localized type name by ID and language from localizations.
 
@@ -325,6 +339,11 @@ def _get_faction_type_ids_cached(_cache_key: str) -> set[int]:
     return _get_faction_type_ids_impl(db.engine)
 
 @st.cache_resource
+def _get_buildable_flags_cached(_cache_key: str) -> dict[int, bool]:
+    db = _get_sde_db_cached(_cache_key)
+    return _get_buildable_flags_impl(BaseRepository(db, logger))
+
+@st.cache_resource
 def _get_localized_name_cached(
     _cache_key: str, type_id: int, language: str
 ) -> Optional[str]:
@@ -428,6 +447,15 @@ class SDERepository(BaseRepository):
     def get_faction_type_ids(self) -> set[int]:
         """Get all Faction type IDs (metaGroupID=4, cached)."""
         return _get_faction_type_ids_cached(self._cache_key)
+
+    def get_buildable_flags(self) -> dict[int, bool]:
+        """Get ``sdetypes.is_buildable`` per type ID (cached).
+
+        True means the type is the product of a published manufacturing
+        blueprint. A type absent from the result has no flag. Raises when the
+        read fails, e.g. against an SDE replica that predates the column.
+        """
+        return _get_buildable_flags_cached(self._cache_key)
 
     def get_localized_name(self, type_id: int, language: str) -> Optional[str]:
         """Get localized type name by ID and language code (cached)."""

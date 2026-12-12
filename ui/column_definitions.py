@@ -541,3 +541,118 @@ def get_builder_helper_column_config(language_code: str = "en") -> dict:
             format="localized",
         ),
     }
+
+
+def get_hit_list_column_config(
+    language_code: str = "en",
+    coverage_days: int = 14,
+    stock_bands_help: str | None = None,
+) -> dict:
+    """Get column configuration for the Hit List items table.
+
+    ``stock_bands_help`` is the band legend from ``ui.stock_target``; it is
+    built from settings.toml, so it is passed in instead of translated.
+    """
+    days = f"{coverage_days:g}"
+    return {
+        "icon": st.column_config.ImageColumn("", width=40, pinned=True),
+        "type_name": st.column_config.TextColumn(
+            translate_text(language_code, "common.item"),
+            width=270,
+            pinned=True,
+        ),
+        "status": st.column_config.TextColumn(
+            "",
+            help=stock_bands_help,
+            width=40,
+        ),
+        "target_pct": st.column_config.ProgressColumn(
+            translate_text(language_code, "hit_list.column_target_pct"),
+            help=translate_text(language_code, "hit_list.column_target_pct_help"),
+            format="%.0f%%",
+            min_value=0,
+            max_value=100,
+            width="small",
+            # Neutral: the status icon beside it carries the stock band.
+            color="gray",
+        ),
+        "stock": st.column_config.NumberColumn(
+            translate_text(language_code, "hit_list.column_stock"),
+            help=translate_text(language_code, "hit_list.column_stock_help"),
+            format="localized",
+            width="small",
+        ),
+        "target_qty": st.column_config.NumberColumn(
+            translate_text(language_code, "hit_list.column_target"),
+            help=translate_text(language_code, "hit_list.column_target_help"),
+            format="localized",
+            width="small",
+        ),
+        "need_target": st.column_config.NumberColumn(
+            translate_text(language_code, "hit_list.column_need_target"),
+            help=translate_text(language_code, "hit_list.column_need_target_help"),
+            format="localized",
+        ),
+        "days_remaining": st.column_config.NumberColumn(
+            translate_text(language_code, "hit_list.column_days"),
+            help=translate_text(language_code, "hit_list.column_days_help"),
+            format="%.1f",
+            width="small",
+        ),
+        "need_coverage": st.column_config.NumberColumn(
+            translate_text(language_code, "hit_list.column_need_coverage", days=days),
+            help=translate_text(language_code, "hit_list.column_need_coverage_help", days=days),
+            format="localized",
+        ),
+        "ships": st.column_config.ListColumn(
+            translate_text(language_code, "hit_list.column_ships"),
+            help=translate_text(language_code, "hit_list.column_ships_help"),
+            width="large",
+        ),
+    }
+
+
+def get_hit_list_fit_column_config(language_code: str = "en") -> dict:
+    """Get column configuration for the Hit List fit breakdown table."""
+    return {
+        "type_name": st.column_config.TextColumn(
+            translate_text(language_code, "common.item"),
+            width="medium",
+            pinned=True,
+        ),
+        "ship_icon": st.column_config.ImageColumn("", width=40),
+        "ship_name": st.column_config.TextColumn(
+            translate_text(language_code, "hit_list.column_ship"),
+        ),
+        "fit_name": st.column_config.TextColumn(
+            translate_text(language_code, "hit_list.column_fit"),
+            width="medium",
+        ),
+        "doctrines": st.column_config.TextColumn(
+            translate_text(language_code, "hit_list.column_doctrines"),
+            width="medium",
+        ),
+        "fit_qty": st.column_config.NumberColumn(
+            translate_text(language_code, "hit_list.column_fit_qty"),
+            help=translate_text(language_code, "hit_list.column_fit_qty_help"),
+            format="localized",
+        ),
+        "ship_target": st.column_config.NumberColumn(
+            translate_text(language_code, "hit_list.column_ship_target"),
+            help=translate_text(language_code, "hit_list.column_ship_target_help"),
+            format="localized",
+        ),
+        "fits_supplied": st.column_config.NumberColumn(
+            translate_text(language_code, "hit_list.column_fits_supplied"),
+            help=translate_text(language_code, "hit_list.column_fits_supplied_help"),
+            format="localized",
+        ),
+        "cover_pct": st.column_config.ProgressColumn(
+            translate_text(language_code, "hit_list.column_cover_pct"),
+            help=translate_text(language_code, "hit_list.column_cover_pct_help"),
+            format="%.0f%%",
+            min_value=0,
+            max_value=100,
+            color="auto",
+        ),
+    }

@@ -162,6 +162,12 @@
     understocked = "🟠"
     healthy = "🟢"
 
+[hit_list]
+    # Days of sales the Hit List's coverage column restocks to. The page offers
+    # each option; default_coverage_days must be one of them.
+    coverage_day_options = [7, 14, 30]
+    default_coverage_days = 14
+
 [build_costs]
     # Material breakdown shows this structure when no compare structure is selected
     # and it is among the results (4-HWWF - WinterCo. Construction Center).
