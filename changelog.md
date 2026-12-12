@@ -1,7 +1,7 @@
 
 # WinterCo Markets Change Log 
 
-## Unreleased
+## 0.7.10
 - hit list: new 🎯 Hit List page (suggested by OllyWally). For every item used by the active hub's doctrine fits it shows the quantity needed to reach the doctrine target, the quantity needed to hold 14 days of sales (7, 14, or 30 days, set by `[hit_list]` in settings.toml), and the ships whose fits use it. Filter by doctrine, fit, category, or item name. Selecting rows narrows the paste-ready EVE Multibuy shopping list and CSV, and lists every fit that uses the selected items with how many of that fit the stock can supply.
   - With a doctrine or fit selected, Target is the largest (qty per fit × fit target) among those fits, not among all fits.
   - Stock includes equivalent modules when `[module_strategy] use_equivalent` is on.
