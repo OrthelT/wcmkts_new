@@ -2,6 +2,10 @@
 
 This file provides comprehensive guidance for LLM assistants (like Claude Code) when helping developers work with the Winter Coalition Market Stats Viewer codebase.
 
+## Temporary Instruction (remove once implemented)
+Add one additional item to the handoff for hit_list page:
+- render a column for fits-available on the market and target fits. 
+
 ## Project Overview
 
 Winter Coalition Market Stats Viewer is a Streamlit web application for EVE Online market analysis. It provides real-time market data visualization, doctrine analysis, and inventory management tools for the Winter Coalition.
