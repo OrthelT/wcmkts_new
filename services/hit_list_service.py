@@ -309,7 +309,10 @@ class HitListService:
 
     def _get_stock(self, type_ids: list[int]) -> dict[int, int]:
         """Units on sell orders per type_id, including equivalent modules."""
-        stats = self._market_repo.get_all_stats()
+        try:
+            stats = self._market_repo.get_all_stats()
+        except Exception as e:
+            raise HitListUnavailable(f"marketstats read failed: {e}") from e
         if stats.empty or not {"type_id", "total_volume_remain"} <= set(stats.columns):
             raise HitListUnavailable("marketstats returned no stock data")
 

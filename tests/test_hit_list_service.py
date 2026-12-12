@@ -342,6 +342,14 @@ class TestHitListService:
         with pytest.raises(HitListUnavailable):
             service.get_hit_list(service.get_fit_requirements(), 14)
 
+    def test_failed_stock_read_raises_hit_list_unavailable(self):
+        """The page catches HitListUnavailable only: any other error is a traceback."""
+        service, _, market_repo = _make_service()
+        market_repo.get_all_stats.side_effect = RuntimeError("database disk image is malformed")
+
+        with pytest.raises(HitListUnavailable):
+            service.get_hit_list(service.get_fit_requirements(), 14)
+
     def test_unavailable_sales_are_flagged_and_left_empty(self):
         service, _, _ = _make_service(avg_daily={})
 
