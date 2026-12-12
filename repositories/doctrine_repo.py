@@ -41,6 +41,9 @@ DOCTRINE_FITS_COLUMNS = [
 ]
 
 
+FIT_DOCTRINE_COLUMNS = ["fit_id", "doctrine_id", "doctrine_name", "friendly_name"]
+
+
 def _empty_doctrine_fits_df() -> pd.DataFrame:
     return pd.DataFrame(columns=DOCTRINE_FITS_COLUMNS)
 
@@ -63,6 +66,7 @@ class DoctrineRepository:
     - `get_fits_by_type_id(type_id)`: Get all fits containing a specific type
     - `get_all_targets()`: Get all ship targets
     - `get_target_quantities()`: Get the active market's total doctrine demand (MAX fit_qty*ship_target) per type_id
+    - `get_fit_doctrines()`: Get every (fit_id, doctrine) pairing, not market-scoped
     - `get_target_by_fit_id(fit_id)`: Get target stock level for a specific fit
     - `get_target_by_ship_id(ship_id)`: Get target stock level for a specific ship type
     - `get_fit_name(fit_id)`: Get the display name for a fit
@@ -162,6 +166,17 @@ class DoctrineRepository:
         if df is None:
             return pd.DataFrame(columns=["type_id", "target_qty"])
         return df
+
+    def get_fit_doctrines(self) -> pd.DataFrame:
+        """Every (fit_id, doctrine) pairing in doctrine_fits; empty when the read failed.
+
+        Not market-scoped: join on fit_ids from get_all_fits() to scope it.
+        """
+        try:
+            return get_fit_doctrines_with_cache(self._db.alias)
+        except Exception as e:
+            logger.error(f"Failed to get fit doctrines: {e}")
+            return pd.DataFrame(columns=FIT_DOCTRINE_COLUMNS)
 
     def get_target_by_fit_id(self, fit_id: int, default: int = DEFAULT_SHIP_TARGET) -> int:
         return get_target_by_fit_id_with_cache(fit_id, default, self._db.alias)
@@ -714,6 +729,27 @@ def get_target_quantities_with_cache(db_alias: str = "wcmkt", market_key: str = 
         """
     ).bindparams(bindparam("fit_ids", expanding=True))
     return reader.read_df(query, params={"fit_ids": valid_fit_ids})
+
+@st.cache_data(ttl=600, refresh_mode="background")
+def get_fit_doctrines_with_cache(db_alias: str = "wcmkt") -> pd.DataFrame:
+    """Every (fit_id, doctrine) pairing in doctrine_fits.
+
+    A fit can belong to several doctrines, so fit_id repeats. Rows are not
+    filtered by market_flag: callers join on fit_ids that get_all_fits_with_cache
+    already scoped to the hub, which keeps one definition of that scope.
+
+    Raises when the read fails, so the failure is not cached.
+    """
+    reader = BaseRepository(DatabaseConfig(db_alias), logger)
+    query = text(
+        """
+        SELECT DISTINCT fit_id, doctrine_id, doctrine_name, friendly_name
+        FROM doctrine_fits
+        WHERE fit_id IS NOT NULL AND doctrine_id IS NOT NULL
+        """
+    )
+    return reader.read_df(query)
+
 
 @st.cache_data(
     ttl=600, show_spinner="Getting target for fit {fit_id}...",

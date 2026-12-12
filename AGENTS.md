@@ -47,7 +47,7 @@ Do not make this change earlier: `SdeTypes` ORM queries select every mapped colu
 ## Project Structure & Module Organization
 
 ### Application Entry Point
-- **`app.py`**: Streamlit entry point with page routing to 10 pages across 2 sections ("Market Stats" and "Analysis Tools")
+- **`app.py`**: Streamlit entry point with page routing to 11 pages across 2 sections ("Market Stats" and "Analysis Tools")
 
 ### UI Pages (`pages/` directory)
 All pages follow consistent patterns with Streamlit best practices:
@@ -62,7 +62,8 @@ All pages follow consistent patterns with Streamlit best practices:
 8. **`downloads.py`** (📥 Downloads) - Centralized CSV export for market data, doctrine fits, low stock items, and SDE tables. Uses Streamlit's callable pattern for lazy data loading.
 9. **`pricer.py`** (💰 Pricer) - Item and fitting price calculator similar to [Janice](https://janice.e-351.com/). EFT input renders a Janice-style fit availability hero (focal fits-available count, bottleneck callout, faction-equivalent aggregation toggle); tab- or space-separated multibuy renders a per-item grid with local + Jita totals. Both tables show each item's doctrine target (`DoctrineRepository.get_target_quantities()`, attached to `PricedItem.target_qty` at pricing time) and local stock as a percent of that target, behind a "Show Doctrine Targets" checkbox (default on). `st.pills` row filters (`apply_row_filters()`, selected filters combine with AND): below target, and local sell above `[pricer] above_jita_pct` (default 120) percent of Jita sell on the multibuy table. A filter is offered only while its columns are shown; add later filters as new pill ids there. Failed lookups stay distinguishable from empty data: `get_local_prices()` returns no entry for a failed read (stock unknown, percent blank), and a failed target lookup sets `PricerResult.targets_unavailable`, which hides the target columns and the below-target pill behind a warning. `set_active_market()` discards `pricer_result` on a hub switch.
 10. **`import_helper.py`** (Import Helper) - A visualisation tool to discover items with significantly larger price margin compared with Jita sell. Helps importers quickly spot price hikes to undercut.
-11. **`admin.py` and `admin_doctrines.py`** - Admin interfaces for watchlist and doctrine management (currently disabled during the pyturso migration; re-enabling requires a local-write-plus-push redesign).
+11. **`hit_list.py`** (🎯 Hit List) - Doctrine restock list for the active hub: one row per item used by a doctrine fit, with the quantity needed to reach its doctrine target, the quantity needed to hold N days of sales (`[hit_list] coverage_day_options`, default 14), and the ships whose fits use it. In-page filters: doctrine, fit, item search, category pills, and a "Show" control (needs restock / below target / under N days / all). A doctrine or fit filter recomputes the target from the fits in view (the largest `fit_qty × ship_target` among them), so the list answers "what does this doctrine need". Row selection (`st.dataframe(on_select="rerun")`) narrows the shopping list (EVE-Multibuy `st.code` block + CSV, quantity basis: larger of both / to target / N-day cover) and fills the fit breakdown table. The stock-band icons reuse the Pricer bands (`[pricer]`, `[pricer.stock_icons]`). Failed reads stay distinguishable from empty data: unreadable stock raises `HitListUnavailable` (error, no table), and unavailable 30-day sales hide the coverage columns behind a warning.
+12. **`admin.py` and `admin_doctrines.py`** - Admin interfaces for watchlist and doctrine management (currently disabled during the pyturso migration; re-enabling requires a local-write-plus-push redesign).
 
 ### Core Modules
 
@@ -88,6 +89,7 @@ All pages follow consistent patterns with Streamlit best practices:
 - **`services/market_service.py`**: MarketService for 30-day metrics, ISK volume calculations, and Plotly chart creation. ISK volume arrives pre-aggregated per date from `MarketRepository.get_isk_volume_by_date()`; the service only re-groups it into weeks/months/years
 - **`services/build_cost_service.py`**: BuildCostService for stored build-cost catalog browsing and per-item snapshot summaries
 - **`services/builder_helper_service.py`**: BuilderHelperService for the Builder Helper profitability table — joins synced `buildcost.db` catalog with watchlist metadata and market prices; supports 30-day-avg / current price-basis toggle and computes market-supply columns (current stock, days of cover, doctrine `target_qty` via `DoctrineRepository.get_target_quantities()`, and a `min_days`-aware build `need` from the pure `_compute_need()` helper)
+- **`services/hit_list_service.py`**: HitListService for the Hit List page. `get_fit_requirements()` joins `DoctrineRepository.get_all_fits()` to `get_all_targets()` (one row per fit and item, `required_qty = fit_qty × ship_target`); the pure `build_hit_list()` collapses those rows to one per item with `need_target`, `need_coverage` (30-day average daily volume × coverage days, rounded up, minus stock) and `need_max`; `build_fit_breakdown()` lists the fits behind selected items. Stock includes equivalent modules when `[module_strategy] use_equivalent` is on, as on Low Stock. Sales are always read for every doctrine item, so each filter scope shares one cached 30-day volume query
 - **`services/price_service.py`**: JitaPriceService with provider chain (DB cache → Fuzzwork → Janice) for Jita price lookups with caching. Sole entry point is `get_jita_prices()`: a list of type ids returns `dict[TypeID, PriceResult]`, and a single type id returns its `PriceResult`. A lookup that hit a network error has `PriceResult.retryable` set and is not cached.
 - **`services/pricer_service.py`**: PricerService orchestrates EFT/multibuy parsing, SDE resolution, Jita + local market lookups, fit availability computation (via `compute_fit_availability`), and doctrine cross-references for the Pricer page
 - **`services/low_stock_service.py`**: LowStockService for low stock analysis with filtering (categories, doctrines, fits, tech2/faction items)
@@ -291,7 +293,7 @@ with DatabaseConfig("wcmktnewkeep").engine.connect() as conn:
 
 ### Current Test Coverage
 The test suite covers repositories, services, database config, i18n, parser, pricer/fit-availability, and infrastructure:
-- 759 tests passing (`uv run pytest -q`)
+- 903 tests passing (`uv run pytest -q`)
 
 ## Commit & Pull Request Guidelines
 
@@ -527,13 +529,13 @@ from state.session_state import ss_get  # ✗ state!
 ### Project Directories
 - **`domain/`**: Core business models (FitItem, FitSummary, StockStatus, ShipRole, PricedItem, MarketConfig, converters)
 - **`repositories/`**: Database access layer (BaseRepository, DoctrineRepository, MarketRepository, MarketOrdersRepository, BuildCostRepository, SDERepository)
-- **`services/`**: Business logic (DoctrineService, MarketService, BuildCostService, BuilderHelperService, JitaPriceService, PricerService, ImportHelperService, LowStockService, SelectionService, ModuleEquivalentsService, TypeResolutionService, TypeNameLocalization, categorization)
+- **`services/`**: Business logic (DoctrineService, MarketService, BuildCostService, BuilderHelperService, HitListService, JitaPriceService, PricerService, ImportHelperService, LowStockService, SelectionService, ModuleEquivalentsService, TypeResolutionService, TypeNameLocalization, categorization)
 - **`state/`**: Session state management (ss_get, ss_has, ss_set, ss_init, get_service, language_state, market_state)
 - **`ui/`**: UI formatting utilities, column configurations, reusable popover components, i18n translations, market selector, page chrome
 - **`pages/`**: Streamlit application pages
 - **`pages/components/`**: Extracted Streamlit rendering components (market_components, dashboard_components, db_refresh, page_chrome)
 - **`parser/`**: EFT fitting and item list parser (open source contribution)
-- **`tests/`**: pytest unit tests (759 tests)
+- **`tests/`**: pytest unit tests (903 tests)
 - **`docs/`**: Documentation
 - **`logs/`**: Application logs (git-ignored)
 - **`images/`**: UI assets
