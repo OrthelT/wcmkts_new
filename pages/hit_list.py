@@ -21,6 +21,7 @@ from services.hit_list_service import (
     HitListUnavailable,
     build_fit_breakdown,
     get_hit_list_service,
+    group_ships_by_item,
     with_buy_quantities,
 )
 from settings_service import SettingsService
@@ -52,14 +53,13 @@ TABLE_COLUMNS = [
     "icon",
     "type_name",
     "status",
-    "need_target",
-    "need_coverage",
-    "buy_qty",
     "stock",
     "target_qty",
     "target_pct",
     "days_remaining",
-    "fit_counts",
+    "need_target",
+    "need_coverage",
+    "buy_qty",
     "ships",
 ]
 COVERAGE_COLUMNS = ["days_remaining", "need_coverage"]
@@ -68,7 +68,6 @@ BREAKDOWN_COLUMNS = [
     "ship_icon",
     "ship_name",
     "fit_name",
-    "fit_counts",
     "doctrines",
     "fit_qty",
     "fits_supplied",
@@ -128,9 +127,16 @@ def build_shopping_list(items: pd.DataFrame) -> pd.DataFrame:
     return items[items["buy_qty"] > 0]
 
 
-def _fit_counts(fits: pd.DataFrame) -> pd.Series:
-    """Format complete fits and their target without capping availability."""
-    return fits["fits_available"].astype("string") + " / " + fits["ship_target"].astype("string")
+def _ship_labels(fits: pd.DataFrame) -> pd.Series:
+    """Append the complete fit count, leaving unknown availability unlabelled."""
+    counts = fits["fits_available"].astype("string")
+    return fits["ship_name"] + (" (" + counts + ")").fillna("")
+
+
+def _ships_by_item(fits: pd.DataFrame) -> dict[int, list[str]]:
+    """Keep distinct counts for the same hull, largest requirement first."""
+    usage = fits[["type_id", "required_qty"]].assign(ship_name=_ship_labels(fits))
+    return group_ships_by_item(usage.sort_values("required_qty", ascending=False, kind="stable"))
 
 
 def build_multibuy(shopping: pd.DataFrame) -> str:
@@ -268,10 +274,8 @@ def _render_basis(days: str, lang: str) -> str:
 def _render_items_table(view: pd.DataFrame, fits: pd.DataFrame, coverage_days: int,
                         sales_known: bool, lang: str) -> list[int]:
     """Render the items table. Returns the positions of the selected rows."""
-    # Shared items have no single count. Show each fit in the breakdown instead.
-    single = fits.drop_duplicates("type_id", keep=False).set_index("type_id")
     table = view.assign(
-        fit_counts=view["type_id"].map(_fit_counts(single)),
+        ships=view["type_id"].map(_ships_by_item(fits)),
         buy_qty=_blank_zero(view["buy_qty"]),
         icon=view["type_id"].map(get_image_url),
         status=_status_icons(view["target_pct"]),
@@ -279,8 +283,6 @@ def _render_items_table(view: pd.DataFrame, fits: pd.DataFrame, coverage_days: i
         need_coverage=_blank_zero(view["need_coverage"]),
     )
     columns = [c for c in TABLE_COLUMNS if sales_known or c not in COVERAGE_COLUMNS]
-    if table["fit_counts"].isna().all():
-        columns.remove("fit_counts")
     # Translucent fills preserve the theme's text contrast and row selection.
     needs = ["need_target", "need_coverage"] if sales_known else ["need_target"]
     styled = table.style.set_properties(
@@ -348,7 +350,7 @@ def _render_fit_breakdown(selected: pd.DataFrame, fits: pd.DataFrame,
             return
 
         breakdown = build_fit_breakdown(fits, selected, fit_doctrines)
-        breakdown["fit_counts"] = _fit_counts(breakdown)
+        breakdown["ship_name"] = _ship_labels(breakdown)
         breakdown["ship_icon"] = breakdown["ship_id"].map(get_image_url)
         st.dataframe(
             breakdown,

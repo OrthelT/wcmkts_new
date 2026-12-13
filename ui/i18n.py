@@ -842,11 +842,6 @@ TRANSLATIONS: Final[dict[str, dict[str, str]]] = {
         "hit_list.table_caption": "{show} · Showing {shown} of {total} matching items",
         "hit_list.selected_count": " · {count} selected for the restock list",
         "hit_list.clear_filters": "Clear item filters",
-        "hit_list.column_fit_counts": "Fits available / target",
-        "hit_list.column_fit_counts_help": (
-            "Complete fits the market can supply across all required items, even hidden ones, "
-            "and the fit target. Select a shared item to see each fit separately below."
-        ),
         "hit_list.column_selected": "Selected",
         "hit_list.column_selected_help": (
             "Units to build or buy based on the Quantity setting. "
@@ -880,7 +875,8 @@ TRANSLATIONS: Final[dict[str, dict[str, str]]] = {
         ),
         "hit_list.column_ships": "Used in",
         "hit_list.column_ships_help": (
-            "Ships whose doctrine fits use the item, largest requirement first."
+            "Ships using this item, largest requirement first. Parentheses show complete "
+            "fits available, including requirements hidden by filters. Select a row for fit names."
         ),
         "hit_list.shopping_header": "Restock list",
         "hit_list.shopping_basis": "Quantity",
@@ -897,6 +893,9 @@ TRANSLATIONS: Final[dict[str, dict[str, str]]] = {
         "hit_list.breakdown_header": "Fit breakdown",
         "hit_list.breakdown_hint": "Select rows in the table to see every fit that uses them.",
         "hit_list.column_ship": "Ship",
+        "hit_list.column_ship_help": (
+            "The number in parentheses counts complete fits available across all required items."
+        ),
         "hit_list.column_fit": "Fit",
         "hit_list.column_doctrines": "Doctrines",
         "hit_list.column_fit_qty": "Qty per fit",

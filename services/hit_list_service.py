@@ -133,6 +133,15 @@ def build_fit_requirements(fits_df: pd.DataFrame, targets_df: pd.DataFrame) -> p
     return merged[FIT_REQUIREMENT_COLUMNS].reset_index(drop=True)
 
 
+def group_ships_by_item(ranked: pd.DataFrame) -> dict[int, list[str]]:
+    """Keep distinct ship labels per item in the order of the ranked requirements."""
+    rows = ranked.drop_duplicates(["type_id", "ship_name"])
+    ships: dict[int, list[str]] = {}
+    for type_id, name in zip(rows["type_id"].tolist(), rows["ship_name"].tolist()):
+        ships.setdefault(type_id, []).append(name)
+    return ships
+
+
 def build_hit_list(
     requirements: pd.DataFrame,
     stock_by_type: dict[int, int],
@@ -168,11 +177,7 @@ def build_hit_list(
     by_item = ranked.groupby("type_id", sort=False)
     items["target_qty"] = by_item["required_qty"].max()
     items["fit_count"] = by_item["fit_id"].nunique()
-    ship_rows = ranked.drop_duplicates(["type_id", "ship_name"])
-    ships: dict[int, list[str]] = {}
-    for type_id, ship_name in zip(ship_rows["type_id"].tolist(), ship_rows["ship_name"].tolist()):
-        ships.setdefault(type_id, []).append(ship_name)
-    items["ships"] = items.index.map(ships)
+    items["ships"] = items.index.map(group_ships_by_item(ranked))
     items = items.reset_index()
 
     stock = items["type_id"].map(stock_by_type).fillna(0).astype(int)

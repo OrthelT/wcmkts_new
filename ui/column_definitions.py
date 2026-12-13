@@ -543,14 +543,6 @@ def get_builder_helper_column_config(language_code: str = "en") -> dict:
     }
 
 
-def _fit_counts_column(language_code: str):
-    return st.column_config.TextColumn(
-        translate_text(language_code, "hit_list.column_fit_counts"),
-        help=translate_text(language_code, "hit_list.column_fit_counts_help"),
-        width=180,
-    )
-
-
 def get_hit_list_column_config(
     language_code: str = "en",
     coverage_days: int = 14,
@@ -596,7 +588,6 @@ def get_hit_list_column_config(
             format="localized",
             width="small",
         ),
-        "fit_counts": _fit_counts_column(language_code),
         "buy_qty": st.column_config.NumberColumn(
             translate_text(language_code, "hit_list.column_selected"),
             help=translate_text(language_code, "hit_list.column_selected_help"),
@@ -624,7 +615,7 @@ def get_hit_list_column_config(
         "ships": st.column_config.ListColumn(
             translate_text(language_code, "hit_list.column_ships"),
             help=translate_text(language_code, "hit_list.column_ships_help"),
-            width="large",
+            width=300,
         ),
     }
 
@@ -640,6 +631,8 @@ def get_hit_list_fit_column_config(language_code: str = "en") -> dict:
         "ship_icon": st.column_config.ImageColumn("", width=40),
         "ship_name": st.column_config.TextColumn(
             translate_text(language_code, "hit_list.column_ship"),
+            help=translate_text(language_code, "hit_list.column_ship_help"),
+            width="medium",
         ),
         "fit_name": st.column_config.TextColumn(
             translate_text(language_code, "hit_list.column_fit"),
@@ -654,7 +647,6 @@ def get_hit_list_fit_column_config(language_code: str = "en") -> dict:
             help=translate_text(language_code, "hit_list.column_fit_qty_help"),
             format="localized",
         ),
-        "fit_counts": _fit_counts_column(language_code),
         "fits_supplied": st.column_config.NumberColumn(
             translate_text(language_code, "hit_list.column_fits_supplied"),
             help=translate_text(language_code, "hit_list.column_fits_supplied_help"),

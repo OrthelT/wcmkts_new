@@ -324,7 +324,7 @@ def _make_service(stock=None, avg_daily=None, equivalents_service=None, sde_repo
 
 class TestHitListService:
     def test_complete_fits_include_the_hidden_bottleneck(self):
-        from pages.hit_list import _fit_counts, apply_show_filter, filter_items
+        from pages.hit_list import _ship_labels, apply_show_filter, filter_items
 
         sde = MagicMock()
         sde.get_buildable_flags.return_value = {DRAKE: True, EXTENDER: False}
@@ -338,7 +338,7 @@ class TestHitListService:
         hull = apply_show_filter(hull, "target")
         breakdown = build_fit_breakdown(hit.fits, hull, service.get_fit_doctrines([2]))
         assert breakdown["fits_supplied"].tolist() == [20]
-        assert _fit_counts(breakdown).tolist() == ["12 / 30"]
+        assert _ship_labels(breakdown).tolist() == ["Drake (12)"]
         assert hit.fits["fits_available"].tolist() == [12, 12, 12]
 
     def test_shared_item_retains_separate_uncapped_fit_counts_with_equivalents(self):
@@ -635,6 +635,17 @@ def page_items() -> pd.DataFrame:
 
 
 class TestPageHelpers:
+    def test_used_in_keeps_distinct_counts_for_the_same_ship(self):
+        from pages.hit_list import _ships_by_item
+
+        fits = pd.DataFrame({
+            "type_id": [DCU] * 4,
+            "ship_name": ["Drake", "Drake", "Drake", "Hurricane"],
+            "required_qty": [10, 30, 20, 5],
+            "fits_available": pd.array([0, 12, 12, pd.NA], dtype="Int64"),
+        })
+        assert _ships_by_item(fits)[DCU] == ["Drake (12)", "Drake (0)", "Hurricane"]
+
     def test_urgency_matches_the_configured_icons_and_excludes_unknown(self, page_items):
         from pages.hit_list import STOCK_BANDS, _status_icons, filter_items
 
@@ -699,8 +710,9 @@ class TestPageHelpers:
         assert not app.exception
         table = app.dataframe[0]
         displayed = _by_type(table.value)
-        assert pd.isna(displayed.at[DCU, "fit_counts"])
-        assert displayed.at[PASTE, "fit_counts"] == "40 / 100"
+        assert "fit_counts" not in displayed
+        assert list(displayed.at[DCU, "ships"]) == ["Hurricane (40)", "Drake (10)"]
+        assert list(displayed.at[PASTE, "ships"]) == ["Hurricane (40)"]
         assert displayed.at[PASTE, "buy_qty"] == 1000
         assert pd.isna(displayed.at[HURRICANE, "buy_qty"])
         assert pd.api.types.is_integer_dtype(displayed["buy_qty"])
@@ -709,9 +721,8 @@ class TestPageHelpers:
         assert need.loc[DCU] == 60
         assert pd.isna(need.loc[PASTE])
         order = list(table.proto.column_order)
-        start = order.index("need_target")
-        group = order[start:start + 3]
-        assert group == ["need_target", "need_coverage", "buy_qty"]
+        assert order[-4:] == ["need_target", "need_coverage", "buy_qty", "ships"]
+        group = order[-4:-1]
         config = json.loads(table.proto.columns)
         assert [config[key]["label"] for key in group] == ["To target", "14-day cover", "Selected"]
 
@@ -909,6 +920,6 @@ def test_sales_failure_switches_preview_and_shopping_list_to_target(hit_list_pag
     assert "Nanite Repair Paste" not in app.code[0].value
     order = list(app.dataframe[0].proto.column_order)
     assert "need_coverage" not in order
-    assert order.index("buy_qty") == order.index("need_target") + 1
+    assert order[-3:] == ["need_target", "buy_qty", "ships"]
     table = app.dataframe[0].value
     assert table["buy_qty"].equals(table["need_target"])
