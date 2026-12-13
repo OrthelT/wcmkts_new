@@ -679,7 +679,9 @@ class TestPageHelpers:
         assert build_multibuy(shopping) == "Damage Control II\t60"
         assert "Nanite Repair Paste" not in build_export_csv(shopping, sales_known=True)
 
-    def test_target_shortfall_is_bold_numeric_and_blank_when_met(self, page_items):
+    def test_quantity_columns_are_grouped_and_only_selected_is_bold(self, page_items):
+        import json
+
         from streamlit.testing.v1 import AppTest
 
         def render():
@@ -706,7 +708,20 @@ class TestPageHelpers:
         assert pd.api.types.is_integer_dtype(need)
         assert need.loc[DCU] == 60
         assert pd.isna(need.loc[PASTE])
-        assert "font-weight: bold" in table.proto.arrow_data.styler.styles
+        order = list(table.proto.column_order)
+        start = order.index("need_target")
+        group = order[start:start + 3]
+        assert group == ["need_target", "need_coverage", "buy_qty"]
+        config = json.loads(table.proto.columns)
+        assert [config[key]["label"] for key in group] == ["To target", "14-day cover", "Selected"]
+
+        # Styler selectors use the original DataFrame positions, before column_order.
+        rules = table.proto.arrow_data.styler.styles.splitlines()
+        for key in group:
+            selector = f"_row0_col{table.value.columns.get_loc(key)}"
+            rule = next(rule for rule in rules if selector in rule)
+            assert "background-color:" in rule
+            assert ("font-weight: bold" in rule) == (key == "buy_qty")
 
     def test_filter_items_by_category_and_literal_search_text(self, page_items):
         from pages.hit_list import filter_items
@@ -892,5 +907,8 @@ def test_sales_failure_switches_preview_and_shopping_list_to_target(hit_list_pag
     assert "hit_list_basis" not in app.session_state
     assert app.get_by_key("hit_list_show").value == "needs"
     assert "Nanite Repair Paste" not in app.code[0].value
+    order = list(app.dataframe[0].proto.column_order)
+    assert "need_coverage" not in order
+    assert order.index("buy_qty") == order.index("need_target") + 1
     table = app.dataframe[0].value
     assert table["buy_qty"].equals(table["need_target"])

@@ -566,7 +566,7 @@ def get_hit_list_column_config(
         "icon": st.column_config.ImageColumn("", width=40, pinned=True),
         "type_name": st.column_config.TextColumn(
             translate_text(language_code, "common.item"),
-            width=210,
+            width=180,
             pinned=True,
         ),
         "status": st.column_config.TextColumn(
@@ -598,15 +598,16 @@ def get_hit_list_column_config(
         ),
         "fit_counts": _fit_counts_column(language_code),
         "buy_qty": st.column_config.NumberColumn(
-            translate_text(language_code, "hit_list.column_buy"),
-            help=translate_text(language_code, "hit_list.column_buy_help"),
+            translate_text(language_code, "hit_list.column_selected"),
+            help=translate_text(language_code, "hit_list.column_selected_help"),
             format="localized",
-            width="small",
+            width=82,
         ),
         "need_target": st.column_config.NumberColumn(
             translate_text(language_code, "hit_list.column_need_target"),
             help=translate_text(language_code, "hit_list.column_need_target_help"),
             format="localized",
+            width=80,
         ),
         "days_remaining": st.column_config.NumberColumn(
             translate_text(language_code, "hit_list.column_days"),
@@ -618,6 +619,7 @@ def get_hit_list_column_config(
             translate_text(language_code, "hit_list.column_need_coverage", days=days),
             help=translate_text(language_code, "hit_list.column_need_coverage_help", days=days),
             format="localized",
+            width=98,
         ),
         "ships": st.column_config.ListColumn(
             translate_text(language_code, "hit_list.column_ships"),

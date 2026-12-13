@@ -52,14 +52,14 @@ TABLE_COLUMNS = [
     "icon",
     "type_name",
     "status",
-    "buy_qty",
     "need_target",
-    "fit_counts",
-    "target_pct",
+    "need_coverage",
+    "buy_qty",
     "stock",
     "target_qty",
+    "target_pct",
     "days_remaining",
-    "need_coverage",
+    "fit_counts",
     "ships",
 ]
 COVERAGE_COLUMNS = ["days_remaining", "need_coverage"]
@@ -281,9 +281,13 @@ def _render_items_table(view: pd.DataFrame, fits: pd.DataFrame, coverage_days: i
     columns = [c for c in TABLE_COLUMNS if sales_known or c not in COVERAGE_COLUMNS]
     if table["fit_counts"].isna().all():
         columns.remove("fit_counts")
+    # Translucent fills preserve the theme's text contrast and row selection.
+    needs = ["need_target", "need_coverage"] if sales_known else ["need_target"]
     styled = table.style.set_properties(
-        subset=(table["need_target"].notna(), ["need_target"]),
-        **{"font-weight": "bold"},
+        subset=needs, **{"background-color": "rgba(68, 153, 232, 0.13)"}
+    ).set_properties(
+        subset=["buy_qty"],
+        **{"background-color": "rgba(68, 153, 232, 0.25)", "font-weight": "bold"},
     )
 
     event = st.dataframe(

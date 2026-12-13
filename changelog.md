@@ -2,9 +2,9 @@
 # WinterCo Markets Change Log 
 
 ## Unreleased
-- Hit List shows complete fits available against each fit target. Select a shared item to see separate counts for each fit. **Buy** previews the quantities for Multibuy and CSV.
+- Hit List shows complete fits available against each fit target. Select a shared item to see separate counts for each fit. The shaded columns group the target and coverage shortfalls with the **Selected** quantity for Multibuy and CSV.
 - Filter by urgency using the stock indicators. The table caption shows how many matching items are visible and selected. **Clear item filters** restores all items in the current doctrine or fit without changing the days of cover.
-- Hit List now lets you select one or more items by name within the current doctrine or fit. Positive quantities in **Need for target** appear in bold.
+- Hit List now lets you select one or more items by name within the current doctrine or fit. The **Selected** quantity appears in bold.
 
 ## 0.7.10
 - hit list: new 🎯 Hit List page (suggested by OllyWally). For every item used by the active hub's doctrine fits it shows the quantity needed to reach the doctrine target, the quantity needed to hold 14 days of sales (7, 14, or 30 days, set by `[hit_list]` in settings.toml), and the ships whose fits use it. Filter by doctrine, fit, category, or item name. Selecting rows narrows the paste-ready EVE Multibuy shopping list and CSV, and lists every fit that uses the selected items with how many of that fit the stock can supply.
