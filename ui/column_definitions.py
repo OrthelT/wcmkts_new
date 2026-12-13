@@ -558,7 +558,7 @@ def get_hit_list_column_config(
         "icon": st.column_config.ImageColumn("", width=40, pinned=True),
         "type_name": st.column_config.TextColumn(
             translate_text(language_code, "common.item"),
-            width=270,
+            width=180,
             pinned=True,
         ),
         "status": st.column_config.TextColumn(
@@ -588,10 +588,17 @@ def get_hit_list_column_config(
             format="localized",
             width="small",
         ),
+        "buy_qty": st.column_config.NumberColumn(
+            translate_text(language_code, "hit_list.column_selected"),
+            help=translate_text(language_code, "hit_list.column_selected_help"),
+            format="localized",
+            width=82,
+        ),
         "need_target": st.column_config.NumberColumn(
             translate_text(language_code, "hit_list.column_need_target"),
             help=translate_text(language_code, "hit_list.column_need_target_help"),
             format="localized",
+            width=80,
         ),
         "days_remaining": st.column_config.NumberColumn(
             translate_text(language_code, "hit_list.column_days"),
@@ -603,11 +610,12 @@ def get_hit_list_column_config(
             translate_text(language_code, "hit_list.column_need_coverage", days=days),
             help=translate_text(language_code, "hit_list.column_need_coverage_help", days=days),
             format="localized",
+            width=98,
         ),
         "ships": st.column_config.ListColumn(
             translate_text(language_code, "hit_list.column_ships"),
             help=translate_text(language_code, "hit_list.column_ships_help"),
-            width="large",
+            width=300,
         ),
     }
 
@@ -623,6 +631,8 @@ def get_hit_list_fit_column_config(language_code: str = "en") -> dict:
         "ship_icon": st.column_config.ImageColumn("", width=40),
         "ship_name": st.column_config.TextColumn(
             translate_text(language_code, "hit_list.column_ship"),
+            help=translate_text(language_code, "hit_list.column_ship_help"),
+            width="medium",
         ),
         "fit_name": st.column_config.TextColumn(
             translate_text(language_code, "hit_list.column_fit"),
@@ -635,11 +645,6 @@ def get_hit_list_fit_column_config(language_code: str = "en") -> dict:
         "fit_qty": st.column_config.NumberColumn(
             translate_text(language_code, "hit_list.column_fit_qty"),
             help=translate_text(language_code, "hit_list.column_fit_qty_help"),
-            format="localized",
-        ),
-        "ship_target": st.column_config.NumberColumn(
-            translate_text(language_code, "hit_list.column_ship_target"),
-            help=translate_text(language_code, "hit_list.column_ship_target_help"),
             format="localized",
         ),
         "fits_supplied": st.column_config.NumberColumn(

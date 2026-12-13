@@ -56,6 +56,8 @@ HIT_LIST_COLUMNS = [
 
 FIT_DOCTRINE_LABEL_COLUMNS = ["fit_id", "doctrine_id", "doctrine_label"]
 
+BASIS_COLUMNS = {"max": "need_max", "target": "need_target", "coverage": "need_coverage"}
+
 # One row per (item, fit), for the fits behind selected items.
 FIT_BREAKDOWN_COLUMNS = [
     "type_id",
@@ -64,6 +66,7 @@ FIT_BREAKDOWN_COLUMNS = [
     "ship_name",
     "fit_id",
     "fit_name",
+    "fits_available",
     "doctrines",
     "fit_qty",
     "ship_target",
@@ -83,8 +86,7 @@ class HitList:
 
     Attributes:
         items: One row per item (HIT_LIST_COLUMNS), most urgent first.
-        fits: The fit requirements the items were built from
-            (FIT_REQUIREMENT_COLUMNS).
+        fits: Requirements with per-item and complete fit counts for this scope.
         sales_known: False when 30-day sales could not be read. The coverage
             columns (days_remaining, need_coverage) are then empty, not zero.
         buildable_known: False when the SDE ``is_buildable`` flags could not
@@ -131,6 +133,15 @@ def build_fit_requirements(fits_df: pd.DataFrame, targets_df: pd.DataFrame) -> p
     return merged[FIT_REQUIREMENT_COLUMNS].reset_index(drop=True)
 
 
+def group_ships_by_item(ranked: pd.DataFrame) -> dict[int, list[str]]:
+    """Keep distinct ship labels per item in the order of the ranked requirements."""
+    rows = ranked.drop_duplicates(["type_id", "ship_name"])
+    ships: dict[int, list[str]] = {}
+    for type_id, name in zip(rows["type_id"].tolist(), rows["ship_name"].tolist()):
+        ships.setdefault(type_id, []).append(name)
+    return ships
+
+
 def build_hit_list(
     requirements: pd.DataFrame,
     stock_by_type: dict[int, int],
@@ -166,11 +177,7 @@ def build_hit_list(
     by_item = ranked.groupby("type_id", sort=False)
     items["target_qty"] = by_item["required_qty"].max()
     items["fit_count"] = by_item["fit_id"].nunique()
-    ship_rows = ranked.drop_duplicates(["type_id", "ship_name"])
-    ships: dict[int, list[str]] = {}
-    for type_id, ship_name in zip(ship_rows["type_id"].tolist(), ship_rows["ship_name"].tolist()):
-        ships.setdefault(type_id, []).append(ship_name)
-    items["ships"] = items.index.map(ships)
+    items["ships"] = items.index.map(group_ships_by_item(ranked))
     items = items.reset_index()
 
     stock = items["type_id"].map(stock_by_type).fillna(0).astype(int)
@@ -199,6 +206,25 @@ def build_hit_list(
     return items[HIT_LIST_COLUMNS].reset_index(drop=True)
 
 
+def build_fit_supply(requirements: pd.DataFrame, items: pd.DataFrame) -> pd.DataFrame:
+    """Count complete fits before filtering items, using the same stock as the table."""
+    stock = requirements["type_id"].map(items.set_index("type_id")["stock"])
+    if stock.isna().any():
+        raise HitListUnavailable("Missing stock for a required fit item")
+
+    qty = requirements["fit_qty"]
+    supplied = stock.astype("Int64") // qty.where(qty > 0).astype("Int64")
+    # Each fit can draw independently on shared stock. Its least supplied
+    # requirement limits the count, even when that item is hidden later.
+    available = supplied.groupby(requirements["fit_id"]).transform("min")
+    return requirements.assign(fits_supplied=supplied, fits_available=available)
+
+
+def with_buy_quantities(items: pd.DataFrame, basis: str) -> pd.DataFrame:
+    """Keep all rows in order and attach the quantity used for both exports."""
+    return items.assign(buy_qty=items[BASIS_COLUMNS[basis]].astype("Int64"))
+
+
 def build_fit_breakdown(
     fits: pd.DataFrame,
     items: pd.DataFrame,
@@ -212,14 +238,14 @@ def build_fit_breakdown(
       at 100. Empty when the fit's target is 0.
     - ``doctrines``: the fit's doctrine labels, comma-separated.
 
-    ``items`` supplies the stock and the displayed name of each item, and its
-    row order. ``fit_doctrines`` is the result of ``get_fit_doctrines()``.
+    ``fits`` comes from ``build_fit_supply()`` for the full scope. ``items`` supplies
+    the selected rows, their displayed names and order.
     """
     rows = fits[fits["type_id"].isin(items["type_id"])]
     if rows.empty:
         return pd.DataFrame(columns=FIT_BREAKDOWN_COLUMNS)
 
-    item_info = items[["type_id", "type_name", "stock"]].reset_index(names="item_order")
+    item_info = items[["type_id", "type_name"]].reset_index(names="item_order")
     rows = rows.drop(columns=["type_name"]).merge(item_info, on="type_id", how="inner")
 
     labels = (
@@ -229,7 +255,6 @@ def build_fit_breakdown(
     )
     rows["doctrines"] = rows["fit_id"].map(labels).fillna("")
 
-    rows["fits_supplied"] = rows["stock"] // rows["fit_qty"].where(rows["fit_qty"] > 0)
     target = rows["ship_target"].where(rows["ship_target"] > 0)
     rows["cover_pct"] = (rows["fits_supplied"] / target * 100).clip(upper=100)
 
@@ -303,7 +328,9 @@ class HitListService:
             HitListUnavailable: local stock could not be read.
         """
         if requirements.empty:
-            return HitList(pd.DataFrame(columns=HIT_LIST_COLUMNS), requirements, True, True)
+            items = pd.DataFrame(columns=HIT_LIST_COLUMNS)
+            fits = requirements.assign(fits_supplied=pd.NA, fits_available=pd.NA)
+            return HitList(items, fits, True, True)
 
         type_ids = sorted(requirements["type_id"].unique().tolist())
         stock_by_type = self._get_stock(type_ids)
@@ -320,7 +347,7 @@ class HitListService:
             items = apply_localized_type_names(items, self._sde_repo, language_code, logger)
         return HitList(
             items,
-            requirements.reset_index(drop=True),
+            build_fit_supply(requirements, items).reset_index(drop=True),
             sales_known=avg_daily_by_type is not None,
             buildable_known=buildable_by_type is not None,
         )
@@ -334,9 +361,15 @@ class HitListService:
         if stats.empty or not {"type_id", "total_volume_remain"} <= set(stats.columns):
             raise HitListUnavailable("marketstats returned no stock data")
 
-        remain = pd.to_numeric(
-            stats.set_index("type_id")["total_volume_remain"], errors="coerce"
-        ).dropna()
+        ids = pd.to_numeric(stats["type_id"], errors="coerce")
+        if ids.isna().any():
+            raise HitListUnavailable("Invalid type ID in marketstats")
+        remain = pd.to_numeric(stats.set_index(ids)["total_volume_remain"], errors="coerce")
+        # A missing sell listing means zero. A listing with unreadable stock
+        # must never turn into a zero-fit bottleneck.
+        remain = remain[remain.index.isin(type_ids)]
+        if remain.isna().any() or (remain < 0).any() or (remain % 1 != 0).any():
+            raise HitListUnavailable("Invalid stock in marketstats")
         stock = {int(type_id): int(units) for type_id, units in remain.items()}
 
         if self._equivalents_service is not None:
@@ -353,7 +386,11 @@ class HitListService:
 
     def _get_avg_daily(self, type_ids: list[int]) -> dict[int, float] | None:
         """30-day average daily volume per type_id, or None when unavailable."""
-        metrics = self._market_repo.get_30day_volume_metrics(type_ids)
+        try:
+            metrics = self._market_repo.get_30day_volume_metrics(type_ids)
+        except Exception as exc:
+            logger.error("30-day volume metrics unavailable: %s", exc)
+            return None
         if metrics.empty:
             logger.error("30-day volume metrics unavailable: coverage columns left empty")
             return None

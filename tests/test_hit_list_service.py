@@ -13,6 +13,8 @@ from services.hit_list_service import (
     HitListUnavailable,
     build_fit_breakdown,
     build_fit_requirements,
+    build_fit_supply,
+    with_buy_quantities,
     build_hit_list,
 )
 
@@ -229,7 +231,8 @@ class TestBuildFitBreakdown:
         items = build_hit_list(req, {DCU: 40, PASTE: 1200}, {}, 14)
         selected = items[items["type_id"].isin([DCU, PASTE])]
 
-        breakdown = build_fit_breakdown(req, selected, self._doctrines())
+        fits = build_fit_supply(req, items)
+        breakdown = build_fit_breakdown(fits, selected, self._doctrines())
 
         assert list(breakdown.columns) == FIT_BREAKDOWN_COLUMNS
         assert len(breakdown) == 3
@@ -239,7 +242,8 @@ class TestBuildFitBreakdown:
         req = _requirements()
         items = build_hit_list(req, {DCU: 40, PASTE: 1200}, {}, 14)
 
-        breakdown = build_fit_breakdown(req, items, self._doctrines())
+        fits = build_fit_supply(req, items)
+        breakdown = build_fit_breakdown(fits, items, self._doctrines())
         rows = breakdown.set_index(["type_id", "fit_id"])
 
         # 1200 paste at 50 per fit supplies 24 of the 100 Hurricanes.
@@ -253,7 +257,8 @@ class TestBuildFitBreakdown:
         req = _requirements()
         items = build_hit_list(req, {}, {}, 14)
 
-        breakdown = build_fit_breakdown(req, items, self._doctrines().iloc[:2])
+        fits = build_fit_supply(req, items)
+        breakdown = build_fit_breakdown(fits, items, self._doctrines().iloc[:2])
         rows = breakdown.set_index(["type_id", "fit_id"])
 
         assert rows.loc[(DCU, 1), "doctrines"] == "Ferox, Hurricane"
@@ -264,7 +269,8 @@ class TestBuildFitBreakdown:
         items = build_hit_list(req, {}, {}, 14)
         items.loc[items["type_id"] == DCU, "type_name"] = "损伤控制 II"
 
-        breakdown = build_fit_breakdown(req, items[items["type_id"] == DCU], self._doctrines())
+        fits = build_fit_supply(req, items)
+        breakdown = build_fit_breakdown(fits, items[items["type_id"] == DCU], self._doctrines())
 
         assert set(breakdown["type_name"]) == {"损伤控制 II"}
 
@@ -272,7 +278,8 @@ class TestBuildFitBreakdown:
         req = _requirements()
         items = build_hit_list(req, {}, {}, 14)
 
-        breakdown = build_fit_breakdown(req, items.iloc[0:0], self._doctrines())
+        fits = build_fit_supply(req, items)
+        breakdown = build_fit_breakdown(fits, items.iloc[0:0], self._doctrines())
 
         assert breakdown.empty
         assert list(breakdown.columns) == FIT_BREAKDOWN_COLUMNS
@@ -316,6 +323,52 @@ def _make_service(stock=None, avg_daily=None, equivalents_service=None, sde_repo
 
 
 class TestHitListService:
+    def test_complete_fits_include_the_hidden_bottleneck(self):
+        from pages.hit_list import _ship_labels, apply_show_filter, filter_items
+
+        sde = MagicMock()
+        sde.get_buildable_flags.return_value = {DRAKE: True, EXTENDER: False}
+        service, repo, _ = _make_service(
+            stock={DRAKE: 20, DCU: 40, EXTENDER: 36}, sde_repo=sde
+        )
+        repo.get_all_targets.return_value.loc[1, "ship_target"] = 30
+        hit = service.get_hit_list(service.get_fit_requirements(), 14, fit_ids=[2])
+
+        hull = filter_items(hit.items, ["Ship"], "Drake", "buildable", [DRAKE], "understocked")
+        hull = apply_show_filter(hull, "target")
+        breakdown = build_fit_breakdown(hit.fits, hull, service.get_fit_doctrines([2]))
+        assert breakdown["fits_supplied"].tolist() == [20]
+        assert _ship_labels(breakdown).tolist() == ["Drake (12)"]
+        assert hit.fits["fits_available"].tolist() == [12, 12, 12]
+
+    def test_shared_item_retains_separate_uncapped_fit_counts_with_equivalents(self):
+        equivalents = MagicMock()
+        equivalents.get_type_ids_with_equivalents.return_value = {DCU}
+        equivalents.get_aggregated_stock.return_value = {DCU: 40}
+        service, _, _ = _make_service(
+            stock={HURRICANE: 25, PASTE: 5000, DCU: 1, DRAKE: 50, EXTENDER: 124},
+            equivalents_service=equivalents,
+        )
+        hit = service.get_hit_list(service.get_fit_requirements(), 14)
+        selected = hit.items[hit.items["type_id"] == DCU]
+        rows = build_fit_breakdown(hit.fits, selected, service.get_fit_doctrines([1, 2]))
+        assert rows.set_index("fit_id")["fits_available"].to_dict() == {1: 25, 2: 40}
+        assert rows["ship_target"].tolist() == [100, 10]
+        assert rows["fits_supplied"].tolist() == [40, 40]
+
+    @pytest.mark.parametrize("invalid", [None, "unknown", float("inf"), -1, 0.5])
+    def test_invalid_stock_is_not_a_zero_fit_bottleneck(self, invalid):
+        service, _, _ = _make_service(stock={DRAKE: 20, EXTENDER: invalid, DCU: 40})
+        with pytest.raises(HitListUnavailable):
+            service.get_hit_list(service.get_fit_requirements(), 14, fit_ids=[2])
+
+    def test_missing_required_item_cannot_be_skipped_when_counting_fits(self):
+        requirements = _requirements()
+        items = build_hit_list(requirements, {DRAKE: 20, DCU: 40}, {}, 14)
+        assert build_fit_supply(requirements, items)["fits_available"].eq(0).all()
+        with pytest.raises(HitListUnavailable):
+            build_fit_supply(requirements, items[items["type_id"] != EXTENDER])
+
     def test_hit_list_for_every_fit(self):
         service, _, _ = _make_service()
 
@@ -582,6 +635,45 @@ def page_items() -> pd.DataFrame:
 
 
 class TestPageHelpers:
+    def test_used_in_keeps_distinct_counts_for_the_same_ship(self):
+        from pages.hit_list import _ships_by_item
+
+        fits = pd.DataFrame({
+            "type_id": [DCU] * 4,
+            "ship_name": ["Drake", "Drake", "Drake", "Hurricane"],
+            "required_qty": [10, 30, 20, 5],
+            "fits_available": pd.array([0, 12, 12, pd.NA], dtype="Int64"),
+        })
+        assert _ships_by_item(fits)[DCU] == ["Drake (12)", "Drake (0)", "Hurricane"]
+
+    def test_urgency_matches_the_configured_icons_and_excludes_unknown(self, page_items):
+        from pages.hit_list import STOCK_BANDS, _status_icons, filter_items
+
+        items = page_items.assign(
+            target_pct=[0, STOCK_BANDS.critical, STOCK_BANDS.lower, 150, None]
+        )
+        for band, indices in (("critical", [0]), ("understocked", [1]), ("healthy", [2, 3])):
+            visible = filter_items(items, [], "", urgency=band)
+            assert visible.index.tolist() == indices
+            assert _status_icons(visible["target_pct"]).eq(STOCK_BANDS.icons[band]).all()
+        assert filter_items(items, [], "", urgency="all").equals(items)
+
+    def test_buy_preview_and_both_exports_toggle_together(self, page_items):
+        from io import StringIO
+
+        from pages.hit_list import build_export_csv, build_multibuy, build_shopping_list
+
+        for basis, quantity in (("max", 1000), ("target", 0), ("max", 1000)):
+            preview = with_buy_quantities(page_items, basis)
+            assert preview["type_id"].equals(page_items["type_id"])
+            assert _by_type(preview).at[PASTE, "buy_qty"] == quantity
+            shopping = build_shopping_list(preview)
+            csv = pd.read_csv(StringIO(build_export_csv(shopping, sales_known=True)))
+            assert csv["buy_qty"].gt(0).all()
+            assert _by_type(csv)["buy_qty"].to_dict() == _by_type(shopping)["buy_qty"].to_dict()
+            assert (PASTE in csv["type_id"].values) == bool(quantity)
+            assert ("Nanite Repair Paste\t1000" in build_multibuy(shopping)) == bool(quantity)
+
     def test_item_picks_intersect_other_filters_and_limit_exports(self, page_items):
         from pages.hit_list import (
             build_export_csv, build_multibuy, build_shopping_list, filter_items,
@@ -594,11 +686,13 @@ class TestPageHelpers:
         assert filter_items(page_items, [], "paste", item_ids=picks).empty
         assert filter_items(page_items, [], "", item_ids=[]).equals(page_items)
 
-        shopping = build_shopping_list(picked, "max")
+        shopping = build_shopping_list(with_buy_quantities(picked, "max"))
         assert build_multibuy(shopping) == "Damage Control II\t60"
         assert "Nanite Repair Paste" not in build_export_csv(shopping, sales_known=True)
 
-    def test_target_shortfall_is_bold_numeric_and_blank_when_met(self, page_items):
+    def test_quantity_columns_are_grouped_and_only_selected_is_bold(self, page_items):
+        import json
+
         from streamlit.testing.v1 import AppTest
 
         def render():
@@ -607,18 +701,38 @@ class TestPageHelpers:
             from pages.hit_list import _render_items_table
 
             view = st.session_state["items"]
-            _render_items_table(view, len(view), 14, True, "en")
+            _render_items_table(view, st.session_state["fits"], 14, True, "en")
 
         app = AppTest.from_function(render)
-        app.session_state["items"] = page_items
+        app.session_state["fits"] = build_fit_supply(_requirements(), page_items)
+        app.session_state["items"] = with_buy_quantities(page_items, "max")
         app.run()
         assert not app.exception
         table = app.dataframe[0]
-        need = table.value.set_index("type_id")["need_target"]
+        displayed = _by_type(table.value)
+        assert "fit_counts" not in displayed
+        assert list(displayed.at[DCU, "ships"]) == ["Hurricane (40)", "Drake (10)"]
+        assert list(displayed.at[PASTE, "ships"]) == ["Hurricane (40)"]
+        assert displayed.at[PASTE, "buy_qty"] == 1000
+        assert pd.isna(displayed.at[HURRICANE, "buy_qty"])
+        assert pd.api.types.is_integer_dtype(displayed["buy_qty"])
+        need = displayed["need_target"]
         assert pd.api.types.is_integer_dtype(need)
         assert need.loc[DCU] == 60
         assert pd.isna(need.loc[PASTE])
-        assert "font-weight: bold" in table.proto.arrow_data.styler.styles
+        order = list(table.proto.column_order)
+        assert order[-4:] == ["need_target", "need_coverage", "buy_qty", "ships"]
+        group = order[-4:-1]
+        config = json.loads(table.proto.columns)
+        assert [config[key]["label"] for key in group] == ["To target", "14-day cover", "Selected"]
+
+        # Styler selectors use the original DataFrame positions, before column_order.
+        rules = table.proto.arrow_data.styler.styles.splitlines()
+        for key in group:
+            selector = f"_row0_col{table.value.columns.get_loc(key)}"
+            rule = next(rule for rule in rules if selector in rule)
+            assert "background-color:" in rule
+            assert ("font-weight: bold" in rule) == (key == "buy_qty")
 
     def test_filter_items_by_category_and_literal_search_text(self, page_items):
         from pages.hit_list import filter_items
@@ -662,7 +776,8 @@ class TestPageHelpers:
         from pages.hit_list import build_shopping_list
 
         def quantities(basis):
-            return build_shopping_list(page_items, basis).set_index("type_id")["buy_qty"].to_dict()
+            preview = with_buy_quantities(page_items, basis)
+            return build_shopping_list(preview).set_index("type_id")["buy_qty"].to_dict()
 
         assert quantities("target") == {DCU: 60}
         assert quantities("coverage") == {PASTE: 1000}
@@ -671,14 +786,14 @@ class TestPageHelpers:
     def test_multibuy_is_name_tab_quantity_per_line(self, page_items):
         from pages.hit_list import build_multibuy, build_shopping_list
 
-        multibuy = build_multibuy(build_shopping_list(page_items, "max"))
+        multibuy = build_multibuy(build_shopping_list(with_buy_quantities(page_items, "max")))
 
         assert multibuy.split("\n") == ["Damage Control II\t60", "Nanite Repair Paste\t1000"]
 
     def test_export_csv_joins_ships_and_omits_unknown_coverage(self, page_items):
         from pages.hit_list import build_export_csv, build_shopping_list
 
-        shopping = build_shopping_list(page_items, "max")
+        shopping = build_shopping_list(with_buy_quantities(page_items, "max"))
 
         with_sales = build_export_csv(shopping, sales_known=True)
         without_sales = build_export_csv(shopping, sales_known=False)
@@ -715,3 +830,96 @@ class TestPageHelpers:
         defined = {key for key in english if key.startswith("hit_list.")}
         assert sorted(defined - keys) == []
         assert "nav.page.hit_list" in english
+
+
+@pytest.fixture
+def hit_list_page():
+    from types import SimpleNamespace
+
+    from streamlit.testing.v1 import AppTest
+
+    from pages import hit_list
+
+    sde = MagicMock()
+    sde.get_buildable_flags.return_value = {DRAKE: True, EXTENDER: True, DCU: True}
+    service, repo, market = _make_service(
+        stock={DRAKE: 8, EXTENDER: 36, DCU: 40, PASTE: 6000, HURRICANE: 10},
+        avg_daily={PASTE: 500.0}, sde_repo=sde,
+    )
+    repo.get_fit_doctrines.return_value = pd.DataFrame(
+        [dict(fit_id=2, doctrine_id=10, doctrine_name="Drakes", friendly_name=None)]
+    )
+
+    def render():
+        from pages.hit_list import main
+
+        main()
+
+    with patch.multiple(
+        hit_list,
+        get_active_language=lambda: "en",
+        render_market_selector=lambda: SimpleNamespace(name="Demo", database_alias="demo"),
+        ensure_active_market_fresh=lambda alias: True,
+        get_hit_list_service=lambda: service,
+        display_sync_status=lambda **kwargs: None,
+        render_legal_notice=lambda: None,
+    ):
+        yield AppTest.from_function(render), market
+
+
+def test_show_changes_caption_but_preserves_metrics(hit_list_page):
+    app, _ = hit_list_page
+    app.run()
+    assert not app.exception
+    metrics = [card.value for card in app.metric]
+    assert "Showing 4 of 5" in app.caption[0].value
+    app.get_by_key("hit_list_show").set_value("target").run()
+    assert not app.exception
+    assert "Below target · Showing 3 of 5" in app.caption[0].value
+    assert [card.value for card in app.metric] == metrics
+
+
+def test_clear_item_filters_preserves_scope_and_days(hit_list_page):
+    app, _ = hit_list_page
+    app.run()
+    app.get_by_key("hit_list_doctrine_id").select(10)
+    app.get_by_key("hit_list_fit_id").select(2)
+    app.get_by_key("hit_list_coverage_days").set_value(7)
+    app.run()
+    app.get_by_key("hit_list_item_ids").select(DRAKE)
+    app.get_by_key("hit_list_search").set_value("paste")
+    app.get_by_key("hit_list_categories").set_value(["Ship"])
+    app.get_by_key("hit_list_source").set_value("buildable")
+    app.get_by_key("hit_list_urgency").set_value("healthy")
+    app.get_by_key("hit_list_show").set_value("target")
+    app.run()
+    assert not app.exception
+    assert not app.dataframe
+    app.button[0].click().run()
+    assert not app.exception
+    for key, value in {
+        "item_ids": [], "search": "", "categories": [], "source": "all",
+        "urgency": "all", "show": "all", "doctrine_id": 10, "fit_id": 2, "coverage_days": 7,
+    }.items():
+        assert app.get_by_key(f"hit_list_{key}").value == value
+    assert set(app.dataframe[0].value["type_id"]) == {DRAKE, DCU, EXTENDER}
+
+
+def test_sales_failure_switches_preview_and_shopping_list_to_target(hit_list_page):
+    app, market = hit_list_page
+    app.run()
+    app.get_by_key("hit_list_show").set_value("coverage")
+    app.get_by_key("hit_list_basis").set_value("coverage").run()
+    assert "Nanite Repair Paste\t1000" in app.code[0].value
+    market.get_30day_volume_metrics.side_effect = RuntimeError("read failed")
+    app.run()
+    assert not app.exception
+    assert app.warning
+    assert "hit_list_basis" not in app.session_state
+    assert app.get_by_key("hit_list_show").value == "needs"
+    assert "Nanite Repair Paste" not in app.code[0].value
+    order = list(app.dataframe[0].proto.column_order)
+    assert "need_coverage" not in order
+    assert order[-3:] == ["need_target", "buy_qty", "ships"]
+    table = app.dataframe[0].value
+    assert table["buy_qty"].equals(table["need_target"])

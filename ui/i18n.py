@@ -781,7 +781,7 @@ TRANSLATIONS: Final[dict[str, dict[str, str]]] = {
         "hit_list.title": "{market_name} Doctrine Hit List",
         "hit_list.description": (
             "What the market is missing to reach doctrine targets and to cover the "
-            "coming days of sales. Narrow it to a doctrine or fit, then copy the shopping list."
+            "coming days of sales. Narrow it to a doctrine or fit, then copy the restock list."
         ),
         "hit_list.no_fits": (
             "No doctrine fits could be loaded for this market. "
@@ -791,7 +791,7 @@ TRANSLATIONS: Final[dict[str, dict[str, str]]] = {
             "Local stock could not be read, so the hit list is not shown. Try refreshing."
         ),
         "hit_list.sales_unavailable": (
-            "30-day sales history is unavailable, so the days-of-cover columns are hidden."
+            "30-day sales history is unavailable. Selected quantities use doctrine targets only."
         ),
         "hit_list.filter_doctrine": "Doctrine",
         "hit_list.filter_doctrine_all": "All doctrines",
@@ -823,6 +823,9 @@ TRANSLATIONS: Final[dict[str, dict[str, str]]] = {
             "Buildable flags are unavailable, so the Buildable / Faction/Meta "
             "filter is hidden."
         ),
+        "hit_list.filter_urgency": "Urgency",
+        "hit_list.critical": "Critical",
+        "hit_list.needs_attention": "Needs attention",
         "hit_list.filter_categories": "Categories",
         "hit_list.metric_items": "Doctrine items",
         "hit_list.metric_items_help": (
@@ -836,9 +839,13 @@ TRANSLATIONS: Final[dict[str, dict[str, str]]] = {
         ),
         "hit_list.metric_out_of_stock": "Out of stock",
         "hit_list.metric_out_of_stock_help": "Items with no units on local sell orders.",
-        "hit_list.table_caption": (
-            "{shown} of {total} items. Select rows to narrow the shopping list "
-            "and to see the fits that use them."
+        "hit_list.table_caption": "{show} · Showing {shown} of {total} matching items",
+        "hit_list.selected_count": " · {count} selected for the restock list",
+        "hit_list.clear_filters": "Clear item filters",
+        "hit_list.column_selected": "Selected",
+        "hit_list.column_selected_help": (
+            "Units to build or buy based on the Quantity setting. "
+            "Multibuy and CSV skip blanks. Select rows to limit both exports."
         ),
         "hit_list.empty_view": "No items match these filters.",
         "hit_list.column_target_pct": "% of target",
@@ -852,7 +859,7 @@ TRANSLATIONS: Final[dict[str, dict[str, str]]] = {
         "hit_list.column_target_help": (
             "Largest (qty per fit × fit target) among the fits in view that use the item."
         ),
-        "hit_list.column_need_target": "Need for target",
+        "hit_list.column_need_target": "To target",
         "hit_list.column_need_target_help": (
             "Units missing to reach the target. Blank when stock meets it."
         ),
@@ -861,42 +868,46 @@ TRANSLATIONS: Final[dict[str, dict[str, str]]] = {
             "Stock ÷ 30-day average daily sales. "
             "Blank when the item had no sales in the last 30 days."
         ),
-        "hit_list.column_need_coverage": "Need for {days} days",
+        "hit_list.column_need_coverage": "{days}-day cover",
         "hit_list.column_need_coverage_help": (
             "Units missing to hold {days} days of sales at the 30-day average. "
             "Blank when stock covers it."
         ),
         "hit_list.column_ships": "Used in",
         "hit_list.column_ships_help": (
-            "Ships whose doctrine fits use the item, largest requirement first."
+            "Ships using this item, largest requirement first. Parentheses show complete "
+            "fits available, including requirements hidden by filters. Select a row for fit names."
         ),
-        "hit_list.shopping_header": "Shopping list",
+        "hit_list.shopping_header": "Restock list",
         "hit_list.shopping_basis": "Quantity",
         "hit_list.shopping_basis_help": (
-            "Which need each line carries. Larger of both covers the target and the days of cover."
+            "Sets the Selected column. Larger of both covers the target and the days of cover."
         ),
         "hit_list.basis_max": "Larger of both",
         "hit_list.basis_target": "To target",
         "hit_list.basis_coverage": "{days}-day cover",
-        "hit_list.shopping_scope_selected": "Items to buy: {count}, from the selected rows ({selected}).",
-        "hit_list.shopping_scope_all": "Items needed: {count}",
-        "hit_list.shopping_empty": "Nothing to buy for these rows.",
-        "hit_list.shopping_hint": "Paste into EVE Multibuy or a JEveAssets Stockpile",
+        "hit_list.shopping_scope_selected": "Items to restock from selected rows: {count}.",
+        "hit_list.shopping_scope_all": "Items to restock: {count}.",
+        "hit_list.shopping_empty": "Nothing to restock for these rows.",
+        "hit_list.shopping_hint": "Paste into EVE Multibuy or a JEveAssets Stockpile.",
         "hit_list.breakdown_header": "Fit breakdown",
         "hit_list.breakdown_hint": "Select rows in the table to see every fit that uses them.",
         "hit_list.column_ship": "Ship",
+        "hit_list.column_ship_help": (
+            "The number in parentheses counts complete fits available across all required items."
+        ),
         "hit_list.column_fit": "Fit",
         "hit_list.column_doctrines": "Doctrines",
         "hit_list.column_fit_qty": "Qty per fit",
         "hit_list.column_fit_qty_help": "Units of the item in one fit.",
-        "hit_list.column_ship_target": "Fit target",
-        "hit_list.column_ship_target_help": "Number of this fit the market should supply.",
-        "hit_list.column_fits_supplied": "Fits in stock",
+        "hit_list.column_fits_supplied": "Fits this item supplies",
         "hit_list.column_fits_supplied_help": (
             "How many of this fit the item's stock can supply (stock ÷ qty per fit)."
         ),
         "hit_list.column_cover_pct": "Of fit target",
-        "hit_list.column_cover_pct_help": "Fits in stock as a percent of the fit target.",
+        "hit_list.column_cover_pct_help": (
+            "Fits this item supplies as a percent of the fit target, capped at 100%."
+        ),
     },
     "zh": {
         "pricer.stock.status": "库存状态",
