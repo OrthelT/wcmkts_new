@@ -1,10 +1,13 @@
 
 # WinterCo Markets Change Log 
 
-## Unreleased
+## 0.7.11
 - Hit List shows complete fits available in parentheses after ship names in **Used in** and **Fit breakdown**. The three shaded columns before **Used in** show the target and coverage shortfalls and the **Selected** quantity for Multibuy and CSV.
 - Filter by urgency using the stock indicators. The table caption shows how many matching items are visible and selected. **Clear item filters** restores all items in the current doctrine or fit without changing the days of cover.
 - Hit List now lets you select one or more items by name within the current doctrine or fit. The **Selected** quantity appears in bold.
+- Hit List: the **Quantity** control (Larger of both / To target / N-day cover) moved above the table and sets the **Selected** column. Zero quantities appear blank and are left out of Multibuy and CSV. The CSV keeps the `buy_qty` header.
+- Hit List: if 30-day sales cannot be read, **Selected** uses the target shortfall.
+- Hit List: renamed **Need for target** to **To target**, **Need for N days** to **N-day cover**, **Shopping list** to **Restock list**, and the fit breakdown's **Fits in stock** to **Fits this item supplies** (how far that item alone goes). Removed the **Fit target** column from the fit breakdown.
 
 ## 0.7.10
 - hit list: new 🎯 Hit List page (suggested by OllyWally). For every item used by the active hub's doctrine fits it shows the quantity needed to reach the doctrine target, the quantity needed to hold 14 days of sales (7, 14, or 30 days, set by `[hit_list]` in settings.toml), and the ships whose fits use it. Filter by doctrine, fit, category, or item name. Selecting rows narrows the paste-ready EVE Multibuy shopping list and CSV, and lists every fit that uses the selected items with how many of that fit the stock can supply.
