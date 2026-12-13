@@ -797,6 +797,8 @@ TRANSLATIONS: Final[dict[str, dict[str, str]]] = {
         "hit_list.filter_doctrine_all": "All doctrines",
         "hit_list.filter_fit": "Fit",
         "hit_list.filter_fit_all": "All fits",
+        "hit_list.filter_items": "Doctrine items",
+        "hit_list.filter_items_all": "All items in scope",
         "hit_list.filter_search": "Search items",
         "hit_list.filter_search_placeholder": "Item name",
         "hit_list.filter_coverage_days": "Days of cover",
@@ -824,7 +826,7 @@ TRANSLATIONS: Final[dict[str, dict[str, str]]] = {
         "hit_list.filter_categories": "Categories",
         "hit_list.metric_items": "Doctrine items",
         "hit_list.metric_items_help": (
-            "Items used by the fits in view, after the category and search filters."
+            "Items matching the filters before Show narrows the table."
         ),
         "hit_list.metric_below_target": "Below target",
         "hit_list.metric_below_target_help": "Items with less stock than their doctrine target.",
