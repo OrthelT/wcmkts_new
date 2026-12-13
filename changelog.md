@@ -2,6 +2,8 @@
 # WinterCo Markets Change Log 
 
 ## Unreleased
+- Hit List shows complete fits available against each fit target. Select a shared item to see separate counts for each fit. **Buy** previews the quantities for Multibuy and CSV.
+- Filter by urgency using the stock indicators. The table caption shows how many matching items are visible and selected. **Clear item filters** restores all items in the current doctrine or fit without changing the days of cover.
 - Hit List now lets you select one or more items by name within the current doctrine or fit. Positive quantities in **Need for target** appear in bold.
 
 ## 0.7.10

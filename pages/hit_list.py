@@ -17,9 +17,11 @@ from pages.components.db_refresh import ensure_active_market_fresh
 from pages.components.header import render_page_title
 from pages.components.layout import render_legal_notice
 from services.hit_list_service import (
+    BASIS_COLUMNS,
     HitListUnavailable,
     build_fit_breakdown,
     get_hit_list_service,
+    with_buy_quantities,
 )
 from settings_service import SettingsService
 from state import get_active_language
@@ -41,8 +43,6 @@ STOCK_BANDS = StockBands(
 )
 COVERAGE_DAY_OPTIONS, DEFAULT_COVERAGE_DAYS = _settings.hit_list_coverage_days
 
-# Shopping-list quantity basis -> the hit list column it reads.
-BASIS_COLUMNS = {"max": "need_max", "target": "need_target", "coverage": "need_coverage"}
 # "Show" filter -> the need column that must be above zero. "all" keeps every row.
 SHOW_COLUMNS = {"needs": "need_max", "target": "need_target", "coverage": "need_coverage"}
 # "Source" filter -> the is_buildable value it keeps. "all" keeps every row.
@@ -52,10 +52,12 @@ TABLE_COLUMNS = [
     "icon",
     "type_name",
     "status",
+    "buy_qty",
+    "need_target",
+    "fit_counts",
     "target_pct",
     "stock",
     "target_qty",
-    "need_target",
     "days_remaining",
     "need_coverage",
     "ships",
@@ -66,9 +68,9 @@ BREAKDOWN_COLUMNS = [
     "ship_icon",
     "ship_name",
     "fit_name",
+    "fit_counts",
     "doctrines",
     "fit_qty",
-    "ship_target",
     "fits_supplied",
     "cover_pct",
 ]
@@ -90,8 +92,9 @@ EXPORT_CSV_COLUMNS = [
 # =============================================================================
 
 def filter_items(items: pd.DataFrame, categories: list[str], search_text: str,
-                 source: str = "all", item_ids: list[int] | None = None) -> pd.DataFrame:
-    """Intersect exact item picks with category, source, and name filters.
+                 source: str = "all", item_ids: list[int] | None = None,
+                 urgency: str = "all") -> pd.DataFrame:
+    """Intersect exact item picks with category, source, urgency and name filters.
 
     An item with no is_buildable flag is in neither source: only "all" keeps it.
     """
@@ -106,6 +109,9 @@ def filter_items(items: pd.DataFrame, categories: list[str], search_text: str,
         items = items[
             items["type_name"].str.contains(search_text, case=False, na=False, regex=False)
         ]
+    if urgency != "all":
+        bands = items["target_pct"].map(lambda pct: stock_target_band(pct, STOCK_BANDS))
+        items = items[bands == urgency]
     return items
 
 
@@ -117,10 +123,14 @@ def apply_show_filter(items: pd.DataFrame, show: str) -> pd.DataFrame:
     return items[items[column].fillna(0) > 0]
 
 
-def build_shopping_list(items: pd.DataFrame, basis: str) -> pd.DataFrame:
-    """Items with a quantity to buy on the chosen basis, as a ``buy_qty`` column."""
-    quantity = items[BASIS_COLUMNS[basis]].fillna(0).astype(int)
-    return items.assign(buy_qty=quantity)[quantity > 0]
+def build_shopping_list(items: pd.DataFrame) -> pd.DataFrame:
+    """Export only positive quantities from the preview."""
+    return items[items["buy_qty"] > 0]
+
+
+def _fit_counts(fits: pd.DataFrame) -> pd.Series:
+    """Format complete fits and their target without capping availability."""
+    return fits["fits_available"].astype("string") + " / " + fits["ship_target"].astype("string")
 
 
 def build_multibuy(shopping: pd.DataFrame) -> str:
@@ -231,22 +241,51 @@ def _render_metrics(items: pd.DataFrame, sales_known: bool, days: str, lang: str
         )
 
 
-def _render_items_table(view: pd.DataFrame, total: int, coverage_days: int,
+def _clear_item_filters() -> None:
+    """Keep the market, fit scope, days of cover and quantity basis."""
+    st.session_state.update(
+        hit_list_item_ids=[],
+        hit_list_search="",
+        hit_list_categories=[],
+        hit_list_source="all",
+        hit_list_urgency="all",
+        hit_list_show="all",
+    )
+
+
+def _render_basis(days: str, lang: str) -> str:
+    return st.segmented_control(
+        translate_text(lang, "hit_list.shopping_basis"),
+        options=list(BASIS_COLUMNS),
+        default="max",
+        required=True,
+        format_func=lambda key: translate_text(lang, f"hit_list.basis_{key}", days=days),
+        help=translate_text(lang, "hit_list.shopping_basis_help"),
+        key="hit_list_basis",
+    )
+
+
+def _render_items_table(view: pd.DataFrame, fits: pd.DataFrame, coverage_days: int,
                         sales_known: bool, lang: str) -> list[int]:
     """Render the items table. Returns the positions of the selected rows."""
+    # Shared items have no single count. Show each fit in the breakdown instead.
+    single = fits.drop_duplicates("type_id", keep=False).set_index("type_id")
     table = view.assign(
+        fit_counts=view["type_id"].map(_fit_counts(single)),
+        buy_qty=_blank_zero(view["buy_qty"]),
         icon=view["type_id"].map(get_image_url),
         status=_status_icons(view["target_pct"]),
         need_target=_blank_zero(view["need_target"]),
         need_coverage=_blank_zero(view["need_coverage"]),
     )
     columns = [c for c in TABLE_COLUMNS if sales_known or c not in COVERAGE_COLUMNS]
+    if table["fit_counts"].isna().all():
+        columns.remove("fit_counts")
     styled = table.style.set_properties(
         subset=(table["need_target"].notna(), ["need_target"]),
         **{"font-weight": "bold"},
     )
 
-    st.caption(translate_text(lang, "hit_list.table_caption", shown=len(view), total=total))
     event = st.dataframe(
         styled,
         column_order=columns,
@@ -254,7 +293,7 @@ def _render_items_table(view: pd.DataFrame, total: int, coverage_days: int,
             lang, coverage_days, stock_bands_help(STOCK_BANDS)
         ),
         hide_index=True,
-        height=460,
+        height="content" if len(view) <= 12 else 460,
         placeholder="",
         on_select="rerun",
         selection_mode="multi-row",
@@ -265,38 +304,21 @@ def _render_items_table(view: pd.DataFrame, total: int, coverage_days: int,
     return event.selection.rows
 
 
-def _render_shopping_list(items: pd.DataFrame, selected_count: int, coverage_days: int,
+def _render_shopping_list(items: pd.DataFrame, selected_count: int,
                           sales_known: bool, lang: str) -> None:
     """Multibuy block and CSV download for the given rows."""
-    days = f"{coverage_days:g}"
     with st.container(border=True):
         col_controls, col_code = st.columns([0.36, 0.64], gap="medium")
         with col_controls:
             st.subheader(translate_text(lang, "hit_list.shopping_header"))
-            basis = "target"
-            if sales_known:
-                basis = st.segmented_control(
-                    translate_text(lang, "hit_list.shopping_basis"),
-                    options=list(BASIS_COLUMNS),
-                    default="max",
-                    required=True,
-                    format_func=lambda key: translate_text(
-                        lang, f"hit_list.basis_{key}", days=days
-                    ),
-                    help=translate_text(lang, "hit_list.shopping_basis_help"),
-                    key="hit_list_basis",
-                )
-
-            shopping = build_shopping_list(items, basis)
+            shopping = build_shopping_list(items)
             if shopping.empty:
                 st.info(translate_text(lang, "hit_list.shopping_empty"))
                 return
 
             scope_key = "shopping_scope_selected" if selected_count else "shopping_scope_all"
             st.caption(
-                translate_text(
-                    lang, f"hit_list.{scope_key}", count=len(shopping), selected=selected_count
-                )
+                translate_text(lang, f"hit_list.{scope_key}", count=len(shopping))
                 + " "
                 + translate_text(lang, "hit_list.shopping_hint")
             )
@@ -305,8 +327,11 @@ def _render_shopping_list(items: pd.DataFrame, selected_count: int, coverage_day
                 data=build_export_csv(shopping, sales_known),
                 file_name="doctrine_hit_list.csv",
                 mime="text/csv",
+                on_click="ignore",
             )
-        col_code.code(build_multibuy(shopping), language=None, height=250)
+        col_code.code(
+            build_multibuy(shopping), language=None, height="content" if len(shopping) <= 8 else 250
+        )
 
 
 def _render_fit_breakdown(selected: pd.DataFrame, fits: pd.DataFrame,
@@ -319,6 +344,7 @@ def _render_fit_breakdown(selected: pd.DataFrame, fits: pd.DataFrame,
             return
 
         breakdown = build_fit_breakdown(fits, selected, fit_doctrines)
+        breakdown["fit_counts"] = _fit_counts(breakdown)
         breakdown["ship_icon"] = breakdown["ship_id"].map(get_image_url)
         st.dataframe(
             breakdown,
@@ -387,6 +413,23 @@ def main():
             selection_mode="multi",
             key="hit_list_categories",
         )
+        urgency_labels = {
+            "all": translate_text(lang, "hit_list.source_all"),
+            "critical": translate_text(lang, "hit_list.critical"),
+            "understocked": translate_text(lang, "hit_list.needs_attention"),
+            "healthy": translate_text(lang, "pricer.stock.healthy"),
+        }
+        st.session_state.setdefault("hit_list_urgency", "all")
+        urgency = controls.segmented_control(
+            translate_text(lang, "hit_list.filter_urgency"),
+            options=list(urgency_labels),
+            required=True,
+            format_func=lambda key: (
+                f"{STOCK_BANDS.icons.get(key, '')} {urgency_labels[key]}".strip()
+            ),
+            help=stock_bands_help(STOCK_BANDS),
+            key="hit_list_urgency",
+        )
 
     try:
         hit_list = service.get_hit_list(
@@ -416,10 +459,11 @@ def main():
 
     # The "Show" filter is offered only for needs that are known.
     show_options = [key for key in (*SHOW_COLUMNS, "all") if sales_known or key != "coverage"]
+    if st.session_state.get("hit_list_show") not in show_options:
+        st.session_state["hit_list_show"] = "needs"
     show = slot_show.segmented_control(
         translate_text(lang, "hit_list.filter_show"),
         options=show_options,
-        default="needs",
         required=True,
         format_func=lambda key: translate_text(lang, f"hit_list.show_{key}", days=days),
         key="hit_list_show",
@@ -428,10 +472,10 @@ def main():
     # Offered only when the SDE flags were read: an unknown flag is not "not buildable".
     source = "all"
     if hit_list.buildable_known:
+        st.session_state.setdefault("hit_list_source", "all")
         source = slot_source.segmented_control(
             translate_text(lang, "hit_list.filter_source"),
             options=["all", *SOURCE_FLAGS],
-            default="all",
             required=True,
             format_func=lambda key: translate_text(lang, f"hit_list.source_{key}"),
             help=translate_text(lang, "hit_list.filter_source_help"),
@@ -443,23 +487,32 @@ def main():
     # -----------------------------------------------------------------------
     # Metrics, table, shopping list
     # -----------------------------------------------------------------------
-    items = filter_items(hit_list.items, categories, search_text, source, item_ids)
+    items = filter_items(hit_list.items, categories, search_text, source, item_ids, urgency)
     _render_metrics(items, sales_known, days, lang)
 
     view = apply_show_filter(items, show).reset_index(drop=True)
+    with st.container(horizontal=True, vertical_alignment="bottom"):
+        basis = _render_basis(days, lang) if sales_known else "target"
+        caption = st.empty()
+    summary = translate_text(
+        lang, "hit_list.table_caption", shown=len(view), total=len(items),
+        show=translate_text(lang, f"hit_list.show_{show}", days=days),
+    )
     if view.empty:
-        st.info(translate_text(lang, "hit_list.empty_view"))
+        with st.container(horizontal=True, vertical_alignment="center"):
+            st.info(translate_text(lang, "hit_list.empty_view"))
+            st.button(translate_text(lang, "hit_list.clear_filters"), on_click=_clear_item_filters)
     else:
-        selected_rows = _render_items_table(view, len(items), coverage_days, sales_known, lang)
+        view = with_buy_quantities(view, basis)
+        selected_rows = _render_items_table(view, hit_list.fits, coverage_days, sales_known, lang)
         selected = view.iloc[selected_rows]
+        if selected_rows:
+            summary += translate_text(lang, "hit_list.selected_count", count=len(selected_rows))
         _render_shopping_list(
-            selected if selected_rows else view,
-            len(selected_rows),
-            coverage_days,
-            sales_known,
-            lang,
+            selected if selected_rows else view, len(selected_rows), sales_known, lang
         )
         _render_fit_breakdown(selected, hit_list.fits, fit_doctrines, lang)
+    caption.caption(summary)
 
     st.sidebar.markdown("---")
     display_sync_status(language_code=lang)
