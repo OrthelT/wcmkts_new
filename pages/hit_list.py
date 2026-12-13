@@ -90,11 +90,13 @@ EXPORT_CSV_COLUMNS = [
 # =============================================================================
 
 def filter_items(items: pd.DataFrame, categories: list[str], search_text: str,
-                 source: str = "all") -> pd.DataFrame:
-    """Keep items of the chosen categories and source whose name contains the search text.
+                 source: str = "all", item_ids: list[int] | None = None) -> pd.DataFrame:
+    """Intersect exact item picks with category, source, and name filters.
 
     An item with no is_buildable flag is in neither source: only "all" keeps it.
     """
+    if item_ids:
+        items = items[items["type_id"].isin(item_ids)]
     buildable = SOURCE_FLAGS.get(source)
     if buildable is not None:
         items = items[items["is_buildable"].eq(buildable).fillna(False)]
@@ -158,13 +160,13 @@ def _blank_zero(values: pd.Series) -> pd.Series:
 # =============================================================================
 
 def _render_scope_filters(requirements: pd.DataFrame, fit_doctrines: pd.DataFrame, lang: str):
-    """Doctrine, fit, and search inputs. Returns (fit_ids or None, search_text)."""
+    """Render scope filters and reserve a slot for the localized items in scope."""
     doctrine_labels = (
         fit_doctrines.drop_duplicates("doctrine_id")
         .set_index("doctrine_id")["doctrine_label"]
         .sort_values(key=lambda labels: labels.str.lower())
     )
-    col_doctrine, col_fit, col_search = st.columns([3, 4, 3])
+    col_doctrine, col_fit, col_items, col_search = st.columns([3, 4, 4, 3])
 
     doctrine_id = col_doctrine.selectbox(
         translate_text(lang, "hit_list.filter_doctrine"),
@@ -203,10 +205,10 @@ def _render_scope_filters(requirements: pd.DataFrame, fit_doctrines: pd.DataFram
     )
 
     if fit_id is not None:
-        return [fit_id], search_text
+        return [fit_id], search_text, col_items
     if doctrine_id is not None:
-        return fit_labels.index.tolist(), search_text
-    return None, search_text
+        return fit_labels.index.tolist(), search_text, col_items
+    return None, search_text, col_items
 
 
 def _render_metrics(items: pd.DataFrame, sales_known: bool, days: str, lang: str) -> None:
@@ -239,10 +241,14 @@ def _render_items_table(view: pd.DataFrame, total: int, coverage_days: int,
         need_coverage=_blank_zero(view["need_coverage"]),
     )
     columns = [c for c in TABLE_COLUMNS if sales_known or c not in COVERAGE_COLUMNS]
+    styled = table.style.set_properties(
+        subset=(table["need_target"].notna(), ["need_target"]),
+        **{"font-weight": "bold"},
+    )
 
     st.caption(translate_text(lang, "hit_list.table_caption", shown=len(view), total=total))
     event = st.dataframe(
-        table,
+        styled,
         column_order=columns,
         column_config=get_hit_list_column_config(
             lang, coverage_days, stock_bands_help(STOCK_BANDS)
@@ -355,7 +361,7 @@ def main():
     # Filters
     # -----------------------------------------------------------------------
     with st.container(border=True):
-        fit_ids, search_text = _render_scope_filters(requirements, fit_doctrines, lang)
+        fit_ids, search_text, col_items = _render_scope_filters(requirements, fit_doctrines, lang)
 
         # A wrapping row: each control keeps its own width and moves to the next
         # line when the row is full. "Show" and "Source" depend on the hit
@@ -391,6 +397,19 @@ def main():
         st.error(translate_text(lang, "hit_list.error_loading_data"))
         st.stop()
 
+    item_labels = hit_list.items.set_index("type_id")["type_name"].sort_values(
+        key=lambda names: names.str.lower()
+    )
+    item_ids = col_items.multiselect(
+        translate_text(lang, "hit_list.filter_items"),
+        options=item_labels.index.tolist(),
+        format_func=item_labels.get,
+        placeholder=translate_text(lang, "hit_list.filter_items_all"),
+        wrap=True,
+        select_all=False,
+        key="hit_list_item_ids",
+    )
+
     sales_known = hit_list.sales_known
     if not sales_known:
         st.warning(translate_text(lang, "hit_list.sales_unavailable"))
@@ -424,7 +443,7 @@ def main():
     # -----------------------------------------------------------------------
     # Metrics, table, shopping list
     # -----------------------------------------------------------------------
-    items = filter_items(hit_list.items, categories, search_text, source)
+    items = filter_items(hit_list.items, categories, search_text, source, item_ids)
     _render_metrics(items, sales_known, days, lang)
 
     view = apply_show_filter(items, show).reset_index(drop=True)

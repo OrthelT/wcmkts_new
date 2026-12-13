@@ -582,6 +582,44 @@ def page_items() -> pd.DataFrame:
 
 
 class TestPageHelpers:
+    def test_item_picks_intersect_other_filters_and_limit_exports(self, page_items):
+        from pages.hit_list import (
+            build_export_csv, build_multibuy, build_shopping_list, filter_items,
+        )
+
+        picks = [DCU, DRAKE]
+        picked = filter_items(page_items, [], "", item_ids=picks)
+        assert set(picked["type_id"]) == set(picks)
+        assert filter_items(page_items, ["Ship"], "", item_ids=picks)["type_id"].tolist() == [DRAKE]
+        assert filter_items(page_items, [], "paste", item_ids=picks).empty
+        assert filter_items(page_items, [], "", item_ids=[]).equals(page_items)
+
+        shopping = build_shopping_list(picked, "max")
+        assert build_multibuy(shopping) == "Damage Control II\t60"
+        assert "Nanite Repair Paste" not in build_export_csv(shopping, sales_known=True)
+
+    def test_target_shortfall_is_bold_numeric_and_blank_when_met(self, page_items):
+        from streamlit.testing.v1 import AppTest
+
+        def render():
+            import streamlit as st
+
+            from pages.hit_list import _render_items_table
+
+            view = st.session_state["items"]
+            _render_items_table(view, len(view), 14, True, "en")
+
+        app = AppTest.from_function(render)
+        app.session_state["items"] = page_items
+        app.run()
+        assert not app.exception
+        table = app.dataframe[0]
+        need = table.value.set_index("type_id")["need_target"]
+        assert pd.api.types.is_integer_dtype(need)
+        assert need.loc[DCU] == 60
+        assert pd.isna(need.loc[PASTE])
+        assert "font-weight: bold" in table.proto.arrow_data.styler.styles
+
     def test_filter_items_by_category_and_literal_search_text(self, page_items):
         from pages.hit_list import filter_items
 
